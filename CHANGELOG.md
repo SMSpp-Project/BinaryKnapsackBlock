@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Lagrangian value, updated exactly at that multiplier in a time linear in
   the changed items, or the excess of the capacity of an empty node
 
+- `get_fixing_penalties()` of `BinaryKnapsackBlock`, by one forward and
+  one backward dynamic programming over the free items with the current
+  profits and fixings, for integer weights
+
 ### Changed
 
 - the active lock on the queue of the `Modification` is taken by the
