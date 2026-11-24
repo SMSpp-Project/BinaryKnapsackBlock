@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   being the first item of each knapsack)
 
 - `get_fixing_penalties()` of `BinaryKnapsackBlock`, by one forward and
-  one backward dynamic programming over the free items with the current
-  profits and fixings, for integer weights
+  one backward dynamic programming over the free binary items with the
+  current profits and fixings, for integer weights, the continuous items
+  entering by the greedy fill of the capacity the binary ones leave, or by
+  the enumeration of the binary items when they are few, also with weights
+  that are not integer
 
 ### Changed
 
