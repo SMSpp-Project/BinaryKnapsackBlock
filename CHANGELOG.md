@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intBranchBound` of `GreedyRelaxationBinaryKnapsackSolver`, by which,
+  with `intIncremental` 1, it is a `BranchBounder` of SMS++ whose bounds of
+  the two children of a branching on the critical item are those of
+  Martello and Toth, from the efficiencies of the items before and after it
+
 - the group of the variables of `BinaryKnapsackBlock` is named
   `x_knapsack`, so that a Solver can be told about it by name, as the
   `vstrBranchGroups` of `LagrangianDualRelaxationSolver` (`x_knapsack[0]`
