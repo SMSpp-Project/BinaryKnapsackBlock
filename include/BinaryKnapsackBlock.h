@@ -567,7 +567,8 @@ class BinaryKnapsackBlock : public Block {
   * - otherwise, if f_BlockConfig is not nullptr, the same holds for
   *   f_BlockConfig->f_is_feasible_Configuration;
   *
-  * - otherwise, the tolerance is 0, i.e., the check is exact. */
+  * - otherwise, the tolerance is Block::DefaultFeasTol, and it is
+  *   relative. */
 
  bool is_feasible( bool useabstract = false , 
                    Configuration * fsbc = nullptr ) override;

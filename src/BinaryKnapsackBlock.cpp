@@ -419,7 +419,7 @@ void BinaryKnapsackBlock::generate_objective( Configuration * objc )
 bool BinaryKnapsackBlock::is_feasible( bool useabstract , 
                                        Configuration * fsbc )
 {
- double eps = 0;
+ double eps = DefaultFeasTol;
  bool rel_viol = true;
 
  // the tolerance, and whether it is relative, out of a Configuration;
