@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- with no Configuration, `BinaryKnapsackBlock::is_feasible()` checks the
+  Constraint up to the relative violation `Block::DefaultFeasTol`, as the core
+  asks, instead of 0, i.e., the exact check
+
 - the makefiles give the shared library of the module by default, a DLL on
   Windows, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
@@ -108,6 +112,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Change in place, building the undo Change only when it is asked for
 
 ### Fixed
+
+- `BinaryKnapsackBlock::static_initialization()` registers the methods only at its first
+  call, as `Block::static_initialization()` recommends, the method being
+  called again for each derived class that does not redefine it
+
+- `BinaryKnapsackBlockSbstChange` writes and reads its items as the values
+  of the `Subset` variable, and reads the type and the data of the base
+  class too, so that a Change written to netCDF is read back the same;
+  before, the bytes of the vector object were written and only the items
+  read
+
+- `apply()` of `BinaryKnapsackBlockSbstChange` and of
+  `BinaryKnapsackBlockRngdChange` passes its `ModParam` to the fixings and
+  the unfixings as to the other changes, so that a fixing or an unfixing
+  with `eNoMod` issues no `Modification`; the fixing of a `Subset` took
+  them as its `ordered`, and the unfixings did not pass them
 
 - `GreedyRelaxationBinaryKnapsackSolver` with `intIncremental` 1 gives
   the same relaxation when `compute()` is called again with no `Change`

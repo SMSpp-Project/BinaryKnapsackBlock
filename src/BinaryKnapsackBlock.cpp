@@ -419,7 +419,7 @@ void BinaryKnapsackBlock::generate_objective( Configuration * objc )
 bool BinaryKnapsackBlock::is_feasible( bool useabstract , 
                                        Configuration * fsbc )
 {
- double eps = 0;
+ double eps = DefaultFeasTol;
  bool rel_viol = true;
 
  // the tolerance, and whether it is relative, out of a Configuration;
@@ -2139,7 +2139,7 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
     }
 
    // Change data
-   BKB->unfix_x( f_rng );
+   BKB->unfix_x( f_rng , issueMod , issueAMod );
 
    return( undoChg );
    }
@@ -2263,7 +2263,8 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
    
    // Change data
    std::vector< bool > new_x( v_data.begin() , v_data.end() ); 
-   BKB->fix_x( new_x.begin() , Subset( v_nms ) , issueMod , issueAMod );
+   BKB->fix_x( new_x.begin() , Subset( v_nms ) , false , issueMod ,
+               issueAMod );
 
    return( undoChg );
    }
@@ -2290,7 +2291,7 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
 
    // Change data
-   BKB->unfix_x( Subset( v_nms ) );
+   BKB->unfix_x( Subset( v_nms ) , false , issueMod , issueAMod );
 
    return( undoChg );
    }
