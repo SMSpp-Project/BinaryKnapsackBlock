@@ -1727,8 +1727,10 @@ public:
  void deserialize( const netCDF::NcGroup & group ) override {
   // read v_nms
   netCDF::NcDim ni = group.getDim( "SubsetDim" );
-  netCDF::NcVar nms = group.getVar( "Subset" );
-  nms.getVar( &v_nms ); 
+  v_nms.resize( ni.isNull() ? 0 : ni.getSize() );
+  if( ! v_nms.empty() )
+   group.getVar( "Subset" ).getVar( v_nms.data() );
+  BinaryKnapsackBlockChange::deserialize( group );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
@@ -1736,7 +1738,9 @@ public:
  void serialize( netCDF::NcGroup & group ) const override {
   BinaryKnapsackBlockChange::serialize( group );
   netCDF::NcDim ni = group.addDim( "SubsetDim" , v_nms.size() );
-  ( group.addVar( "Subset" , netCDF::NcInt() , ni ) ).putVar( &v_nms );
+  auto nms = group.addVar( "Subset" , netCDF::NcInt() , ni );
+  if( ! v_nms.empty() )
+   nms.putVar( v_nms.data() );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
