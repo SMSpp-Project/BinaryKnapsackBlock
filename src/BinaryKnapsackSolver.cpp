@@ -73,6 +73,7 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
   }
  else
   v_mod.push_back( mod );
+ f_pending.store( true , std::memory_order_release );
 
  f_mod_lock.clear( std::memory_order_release );  // release lock
 
@@ -92,6 +93,7 @@ bool BinaryKnapsackSolver::drain_Modification( void )
 
  bool changed = f_changed || ( ! v_mod_tmp.empty() );
  f_changed = false;
+ f_pending.store( false , std::memory_order_release );
 
  f_mod_lock.clear( std::memory_order_release );  // release lock
 
@@ -583,6 +585,7 @@ void BinaryKnapsackSolver::drop_fixing_queue( void )
 void BinaryKnapsackSolver::load( void )
 {
  f_changed = true;
+ f_pending.store( true , std::memory_order_release );
  f_ord_valid = false;
  f_norm_valid = false;
  v_fix_queue.clear();

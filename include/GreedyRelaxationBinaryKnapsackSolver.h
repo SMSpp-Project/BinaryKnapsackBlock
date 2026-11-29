@@ -551,7 +551,7 @@ private:
 
  std::vector< double > v_ip;    ///< profits, normalized and complemented
  std::vector< double > v_iw;    ///< weights, complemented
- std::vector< bool > v_icomp;   ///< whether each item is complemented
+ std::vector< char > v_icomp;   ///< whether each item is complemented
  std::vector< double > v_ix;    ///< the solution, the fixed items included
 
  /// the items sorted by nonincreasing efficiency (profit / weight)
@@ -561,7 +561,7 @@ private:
  std::vector< Index > v_sorted_pos;
 
  /// the items that compute() skips (fixed, or settled by their signs)
- std::vector< bool > v_skip;
+ std::vector< char > v_skip;
 
  /// the items settled by their signs: 1 never taken, 2 always taken, 0
  /// neither

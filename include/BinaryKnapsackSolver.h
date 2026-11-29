@@ -59,6 +59,7 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <atomic>
 #include <algorithm>
 
 #include "BinaryKnapsackBlock.h"
@@ -477,6 +478,10 @@ class BinaryKnapsackSolver : public virtual Solver {
 
  bool f_changed;   ///< the mirror changed since the last update_instance()
 
+ /// whether f_changed or a queued Modification may be there, read with no
+ /// lock by update_instance(), which nearly always finds neither
+ std::atomic< bool > f_pending{ true };
+
 /*--------------------------------------------------------------------------*/
 
  };  // end( class( BinaryKnapsackSolver ) )
@@ -487,12 +492,16 @@ class BinaryKnapsackSolver : public virtual Solver {
 
 inline bool BinaryKnapsackSolver::update_instance( void )
 {
+ // nothing queued and nothing reloaded, which is the case of nearly every
+ // call [see GreedyRelaxationBinaryKnapsackSolver::apply()], is told with
+ // no lock; the queue is then looked at under the lock
+ if( ! f_pending.load( std::memory_order_acquire ) )
+  return( false );
+
  // try to acquire lock, spin on failure
  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
   ;
 
- // nothing queued and nothing reloaded, which is the case of nearly every
- // call [see GreedyRelaxationBinaryKnapsackSolver::apply()]
  if( ( ! f_changed ) && v_mod.empty() ) {
   f_mod_lock.clear( std::memory_order_release );  // release lock
   return( false );
