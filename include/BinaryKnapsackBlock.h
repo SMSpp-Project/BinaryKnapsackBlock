@@ -162,6 +162,17 @@ class BinaryKnapsackBlock : public Block {
   *
   * - Profits   is the vector of profits, which must have size equal to n
   *
+  * - Integrality is the vector of the integrality of the items, true for an
+  *             item that can only be taken as a whole and false for one
+  *             whose variable is continuous in [ 0 , 1 ]; it must either
+  *             have size equal to n or be empty, in the latter case all the
+  *             items are integer
+  *
+  * - fxd       is the vector saying how the items are fixed, 0 for not
+  *             fixed, 1 for fixed to 0 and 2 for fixed to 1; it must either
+  *             have size equal to n or be empty, in the latter case no item
+  *             is fixed
+  *
   * Like load( std::istream & ), if there is any Solver attached to this
   * BinaryKnapsackBlock then a NBModification (the "nuclear option") is 
   * issued. */
@@ -182,6 +193,17 @@ class BinaryKnapsackBlock : public Block {
   * - Weights   is the vector of weights, which must have size equal to n
   *
   * - Profits   is the vector of profits, which must have size equal to n
+  *
+  * - Integrality is the vector of the integrality of the items, true for an
+  *             item that can only be taken as a whole and false for one
+  *             whose variable is continuous in [ 0 , 1 ]; it must either
+  *             have size equal to n or be empty, in the latter case all the
+  *             items are integer
+  *
+  * - fxd       is the vector saying how the items are fixed, 0 for not
+  *             fixed, 1 for fixed to 0 and 2 for fixed to 1; it must either
+  *             have size equal to n or be empty, in the latter case no item
+  *             is fixed
   *
   * Like load( std::istream & ), if there is any Solver attached to this
   * BinaryKnapsackBlock then a NBModification (the "nuclear option") is 
