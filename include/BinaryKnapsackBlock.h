@@ -413,7 +413,8 @@ class BinaryKnapsackBlock : public Block {
 
  double get_Weight( Index i ) const { 
   if( i >= get_NItems() )
-   throw( std::invalid_argument( "BinaryKnapsackBlock: invalid item" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Weight: "
+                                 "invalid item" ) );
   return( v_W[ i ] ); 
   }
 
@@ -423,7 +424,8 @@ class BinaryKnapsackBlock : public Block {
  void get_Weights( dblVec_it weights, Range rng ) const { 
   
   if( rng.second >= get_NItems() )
-   throw( std::invalid_argument( "Range not valid" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Weights: "
+                                 "range not valid" ) );
 
   for( Index i = rng.first; i < rng.second ; ++i )
    *(weights++) = v_W[ i ];
@@ -436,7 +438,8 @@ class BinaryKnapsackBlock : public Block {
   
   for( Index i : nms ) {
    if( i >= get_NItems() )
-    throw( std::invalid_argument( "Invalid index in nms" ) ); 
+    throw( std::invalid_argument( "BinaryKnapsackBlock::get_Weights: "
+                                  "invalid index in nms" ) );
    *(weights++) = v_W[ i ];
    }
   }
@@ -451,7 +454,8 @@ class BinaryKnapsackBlock : public Block {
 
  bool get_Integrality( Index i ) const { 
   if( i >= get_NItems() )
-   throw( std::invalid_argument( "BinaryKnapsackBlock: invalid item" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Integrality: "
+                                 "invalid item" ) );
   return( v_I[ i ] );
   }
 
@@ -461,7 +465,8 @@ class BinaryKnapsackBlock : public Block {
  void get_Integrality( boolVec_it integrality ,  Range rng ) const { 
   
   if( rng.second >= get_NItems() )
-   throw( std::invalid_argument( "Range not valid" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Integrality: "
+                                 "range not valid" ) );
 
 
   for( Index i = rng.first; i < rng.second ; ++i )
@@ -476,7 +481,8 @@ class BinaryKnapsackBlock : public Block {
   for( Index i : nms ) {
    
    if( i >= get_NItems() )
-    throw( std::invalid_argument( "Invalid index in nms" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlock::get_Integrality: "
+                                  "invalid index in nms" ) );
 
    *(integrality++) = v_I[ i ];
    }
@@ -492,7 +498,8 @@ class BinaryKnapsackBlock : public Block {
 
  double get_Profit( Index i ) const { 
   if( i >= get_NItems() )
-   throw( std::invalid_argument( "BinaryKnapsackBlock: invalid item" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Profit: "
+                                 "invalid item" ) );
   return( v_P[ i ] ); 
   }
 
@@ -502,7 +509,8 @@ class BinaryKnapsackBlock : public Block {
  void get_Profits( dblVec_it profits , Range rng ) const { 
   
   if( rng.second >= get_NItems() )
-   throw( std::invalid_argument( "Range not valid" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Profits: "
+                                 "range not valid" ) );
 
   for( Index i = rng.first; i < rng.second ; ++i )
    *(profits++) = v_P[ i ];
@@ -516,7 +524,8 @@ class BinaryKnapsackBlock : public Block {
   for( Index i : nms ) {
    
    if( i >= get_NItems() )
-    throw( std::invalid_argument( "Invalid index in nms" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlock::get_Profits: "
+                                  "invalid index in nms" ) );
 
    *(profits++) = v_P[ i ];
    }
@@ -532,7 +541,8 @@ class BinaryKnapsackBlock : public Block {
 
  ColVariable * get_Var( Index i ) const {
   if( i >= v_x.size() )
-   throw( std::invalid_argument( "BinaryKnapsackBlock: invalid variable" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_Var: "
+                                 "invalid variable" ) );
   return( const_cast< ColVariable * >( & v_x[ i ]  ) ); 
   }
 
@@ -1492,8 +1502,9 @@ public:
   // read f_type
   auto ftype = group.getAtt( "BinaryKnapsackBlock_chg_type" );
   if( ftype.isNull() )
-   throw( std::invalid_argument( 
-         "Error reading BinaryKnapsackBlock_chg_type" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockChange::deserialize: "
+                                 "error reading "
+                                 "BinaryKnapsackBlock_chg_type" ) );
   ftype.getValues( &f_type );
 
   // read v_data
@@ -1565,14 +1576,16 @@ public:
    
    // check that data contains at least 1 entry (new sense or new capacity)
    if( ! data.size() )
-    throw( std::invalid_argument( "Data not provided" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockChange::load: "
+                                  "data not provided" ) );
    
    // update
    f_type = type;
    v_data = data;
    }
   else
-   throw( std::invalid_argument( "type not supported" ) );  
+   throw( std::invalid_argument( "BinaryKnapsackBlockChange::load: "
+                                 "type not supported" ) );
   
   }
 
@@ -1676,7 +1689,8 @@ public:
    
    // check data size and range 
    if( data.size() != rng.second - rng.first )
-    throw( std::invalid_argument( "data.size() != range size" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::load: "
+                                  "data.size() != range size" ) );
 
    // update all the data
    f_type = type;
@@ -1684,7 +1698,8 @@ public:
    f_rng = rng;
    }
   else
-   throw( std::invalid_argument( "type not supported" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::load: "
+                                 "type not supported" ) );
 
   }
 
@@ -1792,7 +1807,8 @@ public:
    
    // check data size and subset size 
    if( data.size() != nms.size() )
-    throw( std::invalid_argument( "data.size() != nms.size()" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::load: "
+                                  "data.size() != nms.size()" ) );
 
    // update all the data
    f_type = type;
@@ -1800,7 +1816,8 @@ public:
    v_nms = std::move( nms );
    }
   else
-   throw( std::invalid_argument( "type not supported" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::load: "
+                                 "type not supported" ) );
 
   }
 
