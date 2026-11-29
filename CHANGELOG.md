@@ -104,6 +104,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BinaryKnapsackBlock::static_initialization()` registers the methods only at its first
+  call, as `Block::static_initialization()` recommends, the method being
+  called again for each derived class that does not redefine it
+
 - `BinaryKnapsackBlockSbstChange` writes and reads its items as the values
   of the `Subset` variable, and reads the type and the data of the base
   class too, so that a Change written to netCDF is read back the same;

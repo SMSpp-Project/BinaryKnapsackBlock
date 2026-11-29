@@ -1062,6 +1062,14 @@ class BinaryKnapsackBlock : public Block {
 
  static void static_initialization( void )
  {
+  // the methods are registered only at the first call, the method being
+  // called again for each derived class that does not redefine it [see
+  // Block::static_initialization()]
+  static bool registered = false;
+  if( registered )
+   return;
+  registered = true;
+
   /*!! does not work: TODO,
        - implement fix_it() meaning "at the current value"
        - extend the methods factory for bool input
