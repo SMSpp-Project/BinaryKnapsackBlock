@@ -9,19 +9,19 @@
  * Programming approach to deal with the integer variables combined with the
  * exact greedy algorithm to deal with the continuous ones.
  *
- * \author Federica Di Pasquale \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Francesca Demelas \n
  *         Laboratoire d'Informatique de Paris Nord \n
  *         Universite' Sorbonne Paris Nord \n
+ *
+ * \author Federica Di Pasquale \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Federica Di Pasquale, Francesca Demelas,
+ * \copyright &copy; by Francesca Demelas, Federica Di Pasquale,
  *                      Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
@@ -66,7 +66,7 @@ namespace SMSpp_di_unipi_it
  *
  * There are no restrictions on the weights and profits sign (both positive 
  * and negative values are allowed), and the objective sense of the 
- * problem can be either Min or Max.                                        */                       
+ * problem can be either Min or Max.                                        */
 
 
 class DPBinaryKnapsackSolver : public Solver {
@@ -146,7 +146,7 @@ public:
 */ 
 /*--------------------------------------------------------------------------*/
 /*--------------- METHOD FOR SOLVING THE INTEGER KNAPSACK ------------------*/
-/*--------------------------------------------------------------------------*/    
+/*--------------------------------------------------------------------------*/
 /*
 * The implemented algorithm processes one item at a time and iteratevily  
 * constructs a graph G with the solutions of each sub-problem.
@@ -242,7 +242,7 @@ public:
 *       - it has positive weight and negative profit -> set v_x[ i ] = 0
 *       - it has negative weight and positive profit -> set v_x[ i ] = 1
 *       - its weight exceeds the "residual" capacity, i.e. the capacity
-*         obtained subtrancting the weight of the items that are fixed to 1           
+*         obtained subtrancting the weight of the items that are fixed to 1
 *
 *   These conditions are checked in the preprocessing method()
 *
@@ -377,32 +377,29 @@ public:
  * 
  *                 The possibilities are:
  *                 ----------------------------------------------------------
- *                 # labels to store | Indices of stored labels
+ *                   k                | Indices of stored labels
  *                 ----------------------------------------------------------
- *                   1                [ N ]
- *                   2                [ (1/2)N , N ]
- *                   4                [ (1/4)N , (2/4)N , (3/4)N , N ]
- *                   8                [ (1/8)N , ... , N ]
+ *                   0                [ 0 , N ]
+ *                   1                [ 0 , (1/2)N , N ]
+ *                   2                [ 0 , (1/4)N , (2/4)N , (3/4)N , N ]
+ *                   3                [ 0 , (1/8)N , ... , N ]
  *                   ...              ...
- *                   2^k              [ (1/k)N , ... , N ]                
+ *                   k                [ 0 , (1/2^k)N , ... , N ]
  *                   ...              ...
- *                   N                [ 1 , 2 , ... , N ]
+ *                   floor( log2 N )  [ 0 , 1 , 2 , ... , N ]
  *
- *                 hence, the number of possibilies is m = log2( N ).
+ *                 hence, the number of possibilities is floor( log2 N ) + 1.
  *                 The correspondence between dblReopt values and one of these
- *                 possibilities is done by dividing the [ 0 , 1 ] interval 
- *                 into m smaller intervals of equal size, and checking to 
- *                 which of these intervals dblReopt belongs. That is, if 
- *                 dblReopt \in k-th interval, then 2^k labels will be stored
- *                 in lab. In particular, it follows that:
+ *                 possibilities is k = floor( dblReopt * log2( N ) ). In
+ *                 particular, it follows that:
  *                 
- *                 dblReopt = 0 -> store only lab[ N ]
+ *                 dblReopt = 0 -> store only lab[ 0 ] and lab[ N ]
  *                 dblReopt = 1 -> store lab[ i ] for all i
  *
  *                 Intermediate dblReopt values are handled by:
- *                 - retrieving the interval k to which they belong
+ *                 - computing k as above
  *                 - defining a step:
- *                      step = N / 2^k
+ *                      step = floor( N / 2^k )
  *                   such that at each multiple i of step the corresponding 
  *                   labels are stored in lab[ i ]               
  *                                                                         */

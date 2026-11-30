@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- the tester checks what each reader of the Modification gets: a Solver
-  that reads the physical ones only those, one that reads the abstract ones
-  only those, and with no reader of a kind that kind is not issued
+- the group of the variables of `BinaryKnapsackBlock` is named
+  `x_knapsack`, so that a Solver can be told about it by name, as the
+  `vstrBranchGroups` of `LagrangianDualRelaxationSolver` (`x_knapsack[0]`
+  being the first item of each knapsack)
 
 - `GreedyRelaxationBinaryKnapsackSolver` bounds a node again after a
   change of the profits, of the weights and of the capacity without solving
@@ -22,12 +23,165 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- with no Configuration, `BinaryKnapsackBlock::is_feasible()` checks the
+  Constraint up to the relative violation `Block::DefaultFeasTol`, as the core
+  asks, instead of 0, i.e., the exact check
+
+- `update_instance()` of `BinaryKnapsackSolver` tells that no Modification is
+  queued by an atomic flag read with no lock, and takes the lock only when
+  there may be one, and `GreedyRelaxationBinaryKnapsackSolver` keeps the
+  items it skips and those it complements as bytes rather than as bits: a
+  move of the tree, which applies one Change per level, costs 19% fewer
+  instructions with the incremental relaxation
+
+- the makefiles give the shared library of the module by default, a DLL on
+  Windows, as CMake does, and its objects with `SMSppSTATIC` [see
+  `lib/makefile-shared` of SMS++]
+
+- the library is kept in whoever links it by a source that calls its
+  `SMSpp_force_load_` function, the tests and the tools take the static
+  libraries whole by the `WHOLE_ARCHIVE` feature of CMake and copy the DLLs
+  next to them only where there are any, and the installed run-time path is
+  the one of `smspp_install_rpath()`, with no test on the system or on the
+  compiler [see `SMSppModule.cmake` of SMS++]; CMake 3.24 or later is needed
+
+- the batteries and the scripts that write the data are run by the `bash`
+  that `SMSpp_BASH` finds, with the testers named by `$<TARGET_FILE>`, on
+  every system
+
+- RECORD is built where its shim compiles, with `-fopenmp-simd` where the
+  compiler takes it, and COMBO where the C compiler has the 128-bit integer
+
+- a step of `GreedyRelaxationBinaryKnapsackSolver` with `intIncremental` 1
+  reads the items and the data of the Change in place, by its `num_items()`
+  and `item()`, allocating only its undo, and its branching reads the cells
+  of `GlobalInformation::str_LocalFixingAllowed` and
+  `GlobalInformation::str_Incumbent` through a reference taken at the first
+  branching that finds them, instead of looking them up at every node
+
+- `GreedyRelaxationBinaryKnapsackSolver::apply()` and the undo of a step
+  tell the Range and Subset Changes, and a GroupChange, by the address of
+  their `type_info` before any `dynamic_cast`, which compares the names of
+  the types as strings when the `type_info` are not merged across shared
+  libraries
+
+- the reduced-cost pegging in the branching of
+  `GreedyRelaxationBinaryKnapsackSolver` looks at no item when the gap
+  between the relaxation and the incumbent exceeds the largest margin of an
+  item, which `BinaryKnapsackSolver::max_margin()` gives in logarithmic time
+  from an envelope built with the efficiency order
+
+- `BinaryKnapsackSolver` follows each (un)fixing of an item, and a change
+  of the capacity, in the profit and the capacity left by the fixed items
+  and in the membership of the item in the relaxation, so that
+  `GreedyRelaxationBinaryKnapsackSolver` re-solves under new fixings with
+  no pass over all the items, but one after every `n` items (un)fixed when
+  the data are not integer, which bounds the rounding
+
+- `BinaryKnapsackSolver` reads the items of a Range or a Subset (un)fixing
+  Change in place, telling the two by the address of their `type_info`,
+  with no virtual call for each item
+
+- the continuous relaxation of `GreedyRelaxationBinaryKnapsackSolver` with
+  `intIncremental` 0 resumes the greedy fill from the first item, in the
+  efficiency order, that has entered or left the relaxation since the last
+  solve, the critical item being found by a binary search on the part of
+  the fill before it, and the solution is written item by item only when
+  it is read
+
+- `BinaryKnapsackSolver::set_fixing()` queues the item, and
+  `follow_fixings()`, called before the solve, changes the profit and the
+  capacity left by the fixed items and the membership in the relaxation of
+  each queued item whose fixing differs from the one they reflect, so that
+  an item (un)fixed and then put back, as a move between two nodes of a
+  tree does with those of the common ancestor, costs no update
+
+- the reduced-cost pegging of `GreedyRelaxationBinaryKnapsackSolver` looks
+  only at the blocks of `BinaryKnapsackSolver::MarginBlock` consecutive
+  items whose largest margin, which `max_margin()` gives for each of them
+  as for all the items, reaches the gap, and reads the value of an item in
+  the relaxation from its position in the efficiency order
+
+- with `intIncremental` 1 the branching Change of the child of
+  `GreedyRelaxationBinaryKnapsackSolver` that takes the critical item
+  carries the state of the greedy fill once the items before it that do
+  not fit with it are out, which `branch()` computes, so that applying it
+  again along the tree looks at no item
+
+- `GreedyRelaxationBinaryKnapsackSolver::apply()` tells a Range (un)fixing
+  Change with no undo asked, the step of a move along a tree, before any
+  other, and applies it inline, by `BinaryKnapsackSolver::fix_range()` or
+  by the greedy fill, whose functions are inline, the Change of a branching
+  of one item with the state of the current data being applied by
+  `inc_step()` with nothing else looked at
+
+- `BinaryKnapsackSolver::update_instance()` takes no list and makes no call
+  when no Modification is queued, and `GreedyRelaxationBinaryKnapsackSolver`
+  with `intIncremental` 1 reads the items of a Range or a Subset (un)fixing
+  Change in place, building the undo Change only when it is asked for
+
+### Fixed
+
+- `BinaryKnapsackBlock::static_initialization()` registers the methods only at its first
+  call, as `Block::static_initialization()` recommends, the method being
+  called again for each derived class that does not redefine it
+
+- `BinaryKnapsackBlockSbstChange` writes and reads its items as the values
+  of the `Subset` variable, and reads the type and the data of the base
+  class too, so that a Change written to netCDF is read back the same;
+  before, the bytes of the vector object were written and only the items
+  read
+
+- `apply()` of `BinaryKnapsackBlockSbstChange` and of
+  `BinaryKnapsackBlockRngdChange` passes its `ModParam` to the fixings and
+  the unfixings as to the other changes, so that a fixing or an unfixing
+  with `eNoMod` issues no `Modification`; the fixing of a `Subset` took
+  them as its `ordered`, and the unfixings did not pass them
+
+- `GreedyRelaxationBinaryKnapsackSolver` with `intIncremental` 1 gives
+  the same relaxation when `compute()` is called again with no `Change`
+  in between, as a branch-and-bound that evaluates a node twice does; when
+  every free item fitted, the second call added them to the fill again
+
+- the branching of `GreedyRelaxationBinaryKnapsackSolver` with
+  `intIncremental` 0 pegs the items by their reduced costs, reading
+  the incumbent from `GlobalInformation::str_Incumbent` and only while
+  `GlobalInformation::str_LocalFixingAllowed` holds, instead of from a
+  Collection that nobody declares
+
+- the makefile passes the directory of the header of RECORD as a word of its
+  own after `-isystem`, which MSYS2 turns into a path of Windows for its
+  compilers.
+
+- the shim of RECORD is included as a system header, so that the warnings of
+  RECORD are not shown as those of the module
+
+## [0.7.0] - 2026-11-16
+
+### Added
+
+- the tester checks what each reader of the Modification gets: a Solver
+  that reads the physical ones only those, one that reads the abstract ones
+  only those, and with no reader of a kind that kind is not issued
+
+### Changed
+
 - `BinaryKnapsackSolver::concerned_by()` and
   `DPBinaryKnapsackSolver::concerned_by()` are `eModPhys`: the abstract
   Modification of the Block, which the two Solver have no use for, no
   longer reach them
 
 ### Fixed
+
+- `bk2nc4` uses `smspp_terminate()` of the core, with which it aborts with a
+  message when `std::terminate()` is called with no exception, e.g., by the
+  destructor of a `std::thread` that can still be joined, where rethrowing
+  the null exception crashed
+
+- the installed module `smspp.binaryknapsackblock` could not be imported,
+  since its package gave the interface of the module the target of the
+  library by its name in the build tree, which an installed package does not
+  have
 
 - `GreedyRelaxationBinaryKnapsackSolver` with `intIncremental` 1: the
   value of a branching fixing is that of the item in the Block, as for any
@@ -40,14 +194,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   item is no longer left out when local reductions are not allowed; the
   optimum after a change of the profits, of the weights or of the capacity
   was wrong
-
-- the reduced-cost (Martello-Toth) pegging of
-  `GreedyRelaxationBinaryKnapsackSolver::branch()` reads the incumbent
-  where `BranchAndXSolver` writes it, `GlobalInformation::str_Incumbent`,
-  rather than in a collection that nobody writes, so that it is done under
-  a `BranchAndXSolver`, and only when local tightenings are allowed
-  (`GlobalInformation::str_LocalFixingAllowed`), since a pegging depends on
-  the incumbent and on the data
 
 ## [0.6.0] - 2026-11-03
 
@@ -452,7 +598,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - First test release.
 
-[Unreleased]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.6.0...develop
+[Unreleased]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.7.0...develop
+[0.7.0]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.6.0...0.7.0
 [0.6.0]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.5.0...0.6.0
 [0.5.0]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.4.0...0.5.0
 [0.4.0]: https://gitlab.com/smspp/binaryknapsackblock/-/compare/0.3.2...0.4.0

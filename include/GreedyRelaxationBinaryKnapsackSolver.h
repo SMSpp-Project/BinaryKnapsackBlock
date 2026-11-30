@@ -9,11 +9,11 @@
  * re-optimizing it along the Changes of a Branch-and-Bound [see
  * intIncremental].
  *
- * \author Antonio Frangioni \n
+ * \author Federica Di Pasquale \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Federica Di Pasquale \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -45,6 +45,8 @@
 #include "ChangeSolver.h"
 
 #include "Change.h"
+
+#include "GlobalInformation.h"
 
 /*--------------------------------------------------------------------------*/
 /*-------------------------- NAMESPACE & USING -----------------------------*/
@@ -80,15 +82,19 @@ namespace SMSpp_di_unipi_it
  *
  * - 0 (the default): each compute() normalizes the instance (unless only the
  *   fixings have changed) and fills the whole knapsack again, as described
- *   in BinaryKnapsackSolver; branch() also pegs, by reduced cost, the items
- *   that cannot improve on the incumbent [see branch()];
+ *   in BinaryKnapsackSolver; when an incumbent is known and local fixings
+ *   are allowed [see GlobalInformation::str_Incumbent and
+ *   GlobalInformation::str_LocalFixingAllowed], branch() also pegs, by
+ *   reduced cost, the items that cannot improve on it [see branch()];
  *
  * - 1: the greedy fill is kept across the Changes: a fixing updates the
  *   residual capacity and the profit accumulated so far, and moves the
  *   position in the efficiency order from which the next compute() resumes
  *   the search of the critical item, instead of restarting it from the
  *   first item; branch() passes to each child the state of its greedy fill,
- *   and the undo of a branching brings back the state of the parent. Any
+ *   and gives only the child that leaves out the critical item when that
+ *   does not fit and local fixings are allowed; the undo of a branching
+ *   brings back the state of the parent. Any
  *   Modification of the Block, instead, makes the next compute() rebuild
  *   the greedy fill from the data. */
 
@@ -308,20 +314,27 @@ public:
  /** The two children fix the critical item to 0 and to 1.
   *
   * With intIncremental == 0, each child also carries, when an incumbent is
-  * available (a finite GlobalInformation::str_Incumbent) and local
-  * tightenings are allowed [see GlobalInformation::str_LocalFixingAllowed],
-  * the reduced-cost (Martello-Toth) pegging
-  * valid in its subtree: with \f$ \rho \f$ the efficiency of the critical
-  * item and \f$ U \f$ the relaxation value, flipping a free integer item
-  * \f$ j \f$ away from its greedy value \f$ \bar{x}_j \f$ cannot yield more
-  * than \f$ U - | p_j - \rho w_j | \f$ (in the normalized maximization
-  * sense), so whenever this does not beat the incumbent \f$ x_j \f$ is fixed
-  * at \f$ \bar{x}_j \f$ throughout the subtree; these fixings travel with
-  * the fixing of the critical item in a GroupChange.
+  * available and local tightenings are sound [see
+  * GlobalInformation::str_Incumbent and
+  * GlobalInformation::str_LocalFixingAllowed], the reduced-cost
+  * (Martello-Toth) pegging valid in its subtree: with \f$ \rho \f$ the
+  * efficiency of the critical item and \f$ U \f$ the relaxation value,
+  * flipping a free integer item \f$ j \f$ away from its greedy value
+  * \f$ \bar{x}_j \f$ cannot yield more than \f$ U - | p_j - \rho w_j | \f$
+  * (in the normalized maximization sense), so whenever this does not beat
+  * the incumbent \f$ x_j \f$ is fixed at \f$ \bar{x}_j \f$ throughout the
+  * subtree; these fixings travel with the fixing of the critical item in a
+  * GroupChange. No item is looked at when \f$ U \f$ exceeds the incumbent
+  * by more than the largest margin [see BinaryKnapsackSolver::max_margin()],
+  * since then no item can be pegged, nor any item of a block of
+  * BinaryKnapsackSolver::MarginBlock consecutive items when \f$ U \f$
+  * exceeds it by more than the largest margin of the block.
   *
   * With intIncremental == 1, the data of each child carry, in their last
-  * four positions, the state of the greedy fill of the child (the position
-  * from which compute() resumes, the residual capacity and the profit) and
+  * four positions, the state of the greedy fill of the child once the item
+  * is fixed (the position from which compute() resumes, the residual
+  * capacity and the profit, the items before the critical one that do not
+  * fit with it being out of the fill of the child that takes it) and
   * the epoch of the data it was computed on, so that apply() sets it
   * without recomputing it, whatever Change came before (say, a parallel
   * exploration re-applying the path to a node), as long as the data have
@@ -333,43 +346,6 @@ public:
   * the child may be non-empty under other data. */
 
  std::vector< Change * > branch() override;
-
-/*--------------------------------------------------------------------------*/
- /// classify the effect of a Modification on an enumeration tree
- /** The knapsack-specific classification below is not active: classify()
-  * is not redefined, and the default of ChangeSolver [see
-  * ChangeSolver::classify()] applies. Once enabled, it would classify as
-  * follows [see RelaxationSolver::classify()]: profit changes only touch
-  * the objective, weight and capacity changes only touch the feasible
-  * region, while (un)fixings, integrality and sense changes reshape the
-  * branching space (they invalidate the structure of the enumeration tree,
-  * not merely its bounds) and so, together with anything structural
-  * (NBModification, GroupModification, that update_instance() would not
-  * unpack either), conservatively invalidate everything. Non-physical
-  * Modification (the abstract-representation mirror of the physical ones)
-  * are classified eModNothing, consistently with update_instance() ignoring
-  * them: this Solver only listens to the physical representation. */
-
- /*
- [[nodiscard]] int classify( const sp_Mod & mod ) override {
-  const auto tmod = dynamic_cast< BinaryKnapsackBlockMod * >( mod.get() );
-  if( ! tmod ) {
-   if( std::dynamic_pointer_cast< NBModification >( mod ) ||
-       std::dynamic_pointer_cast< GroupModification >( mod ) )
-    return( eModEverything );
-   return( eModNothing );    // abstract-representation mirror: ignored
-   }
-  switch( tmod->type() ) {
-   case( BinaryKnapsackBlockMod::eChgProfit ):
-    return( eModObjective );
-   case( BinaryKnapsackBlockMod::eChgWeight ):
-   case( BinaryKnapsackBlockMod::eChgCapacity ):
-    return( eModFeasibility );
-   default:    // incl. (un)fixings, integrality and sense changes
-    return( eModEverything );
-   }
-  }
- */
 
 /*--------------------------------------------------------------------------*/
  /// physically construct the true (rounded greedy) Solution
@@ -399,6 +375,20 @@ public:
   * forwarded to the Block. */
 
  Change * apply( Change * chg , bool doUndo = false ) override;
+
+/*--------------------------------------------------------------------------*/
+ /// set the GlobalInformation, forgetting the cells read from the previous
+ /** The cells of GlobalInformation::str_LocalFixingAllowed and
+  * GlobalInformation::str_Incumbent are looked up at the first branch()
+  * that finds them, and read through a reference from then on. */
+
+ void set_global_information( GlobalInformation * gi ) override {
+  RelaxationSolver::set_global_information( gi );
+  f_lfa_cells.reset();
+  f_lfa_cell = nullptr;
+  f_inc_cells.reset();
+  f_inc_cell = nullptr;
+  }
 
 /** @} ---------------------------------------------------------------------*/
 /*------------------ METHODS FOR BOUNDING AFTER A CHANGE -------------------*/
@@ -503,10 +493,9 @@ protected:
 
 /*--------------------------------------------------------------------------*/
  /// write in f_x the greedy solution of the last compute()
- /** With intIncremental == 1 the greedy fill does not keep the solution
-  * item by item, and this writes it in f_x, the critical item at its
-  * fractional value; with intIncremental == 0 f_x is written by compute(),
-  * and this does nothing. */
+ /** The greedy fill does not keep the solution item by item, and this
+  * writes it in f_x, the critical item at its fractional value, once after
+  * each compute() [see fractional_x() with intIncremental == 0]. */
 
  void sync_x( void );
 
@@ -548,6 +537,29 @@ private:
  Change * inc_apply( BinaryKnapsackBlockChange * chg , bool doUndo );
 
 /*--------------------------------------------------------------------------*/
+ /// inc_apply() of a Range Change with no undo, the step of a move
+ /** The Change of a branching, of one item and with the state of the
+  * current data, is applied with nothing else looked at; any other is
+  * passed to inc_apply(). */
+
+ Change * inc_step( BinaryKnapsackBlockRngdChange * chg );
+
+/*--------------------------------------------------------------------------*/
+ /// the body of inc_apply() on the n items of chg, the h-th being item( h )
+
+ template< class Item >
+ Change * inc_apply_items( BinaryKnapsackBlockChange * chg , Index n ,
+			   Item item ,
+			   bool doUndo );
+
+/*--------------------------------------------------------------------------*/
+ /// the undo of the (un)fixing chg of n items, built before it is applied
+ /** An unfixing of the same items if \p fixing, carrying the state of the
+  * greedy fill before chg, a fixing to the same values otherwise. */
+
+ Change * inc_undo( BinaryKnapsackBlockChange * chg , Index n , bool fixing );
+
+/*--------------------------------------------------------------------------*/
  /// branch on the critical item, passing the state of each child
 
  std::vector< Change * > inc_branch( void );
@@ -560,18 +572,49 @@ private:
  void inc_unfix_item( Index i , double x );
 
 /*--------------------------------------------------------------------------*/
- /// fix item i to x (0 or 1, in the space of the Block)
- /** Updates the capacity left by the fixed items, the profit and residual
-  * capacity of the greedy fill and the position from which compute()
-  * resumes, as the fixing requires. */
+ /// whether the local reductions are allowed
+ /** The value of GlobalInformation::str_LocalFixingAllowed, true if there is
+  * no such cell. */
 
- void inc_fix_item( Index i , double x );
+ bool local_fixing_allowed( void );
+
+/*--------------------------------------------------------------------------*/
+ /// the incumbent, if there is one
+ /** Writes in \p value the value of GlobalInformation::str_Incumbent, and
+  * returns whether there is such a cell and it is finite. */
+
+ bool incumbent( double & value );
+
+/*--------------------------------------------------------------------------*/
+ /// fix item i to x (0 or 1, in the space of the Block)
+ /** Updates the capacity left by the fixed items and, if \p fill, the
+  * profit and residual capacity of the greedy fill and the position from
+  * which compute() resumes, as the fixing requires; with \p fill false
+  * these are left to the caller, who knows them [see inc_apply()]. */
+
+ void inc_fix_item( Index i , double x , bool fill = true );
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE FIELDS -------------------------------*/
 /*--------------------------------------------------------------------------*/
 
  int f_incremental = 0;  ///< the parameter intIncremental
+
+ // the cells of the GlobalInformation [see set_global_information()], with
+ // the Collection that holds each, so that the reference stays valid
+
+ /// the Collection of GlobalInformation::str_LocalFixingAllowed
+ std::shared_ptr< Collection< std::atomic< bool > > > f_lfa_cells;
+
+ /// the cell of GlobalInformation::str_LocalFixingAllowed, nullptr if not
+ /// found yet
+ std::atomic< bool > * f_lfa_cell = nullptr;
+
+ /// the Collection of GlobalInformation::str_Incumbent
+ std::shared_ptr< Collection< std::atomic< double > > > f_inc_cells;
+
+ /// the cell of GlobalInformation::str_Incumbent, nullptr if not found yet
+ std::atomic< double > * f_inc_cell = nullptr;
 
  // the greedy fill kept across the Changes, with intIncremental == 1
 
@@ -580,7 +623,7 @@ private:
 
  std::vector< double > v_ip;    ///< profits, normalized and complemented
  std::vector< double > v_iw;    ///< weights, complemented
- std::vector< bool > v_icomp;   ///< whether each item is complemented
+ std::vector< char > v_icomp;   ///< whether each item is complemented
  std::vector< double > v_ix;    ///< the solution, the fixed items included
 
  /// the items sorted by nonincreasing efficiency (profit / weight)
@@ -590,7 +633,7 @@ private:
  std::vector< Index > v_sorted_pos;
 
  /// the items that compute() skips (fixed, or settled by their signs)
- std::vector< bool > v_skip;
+ std::vector< char > v_skip;
 
  /// the items settled by their signs: 1 never taken, 2 always taken, 0
  /// neither
