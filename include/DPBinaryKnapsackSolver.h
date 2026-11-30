@@ -377,32 +377,29 @@ public:
  * 
  *                 The possibilities are:
  *                 ----------------------------------------------------------
- *                 # labels to store | Indices of stored labels
+ *                   k                | Indices of stored labels
  *                 ----------------------------------------------------------
- *                   1                [ N ]
- *                   2                [ (1/2)N , N ]
- *                   4                [ (1/4)N , (2/4)N , (3/4)N , N ]
- *                   8                [ (1/8)N , ... , N ]
+ *                   0                [ 0 , N ]
+ *                   1                [ 0 , (1/2)N , N ]
+ *                   2                [ 0 , (1/4)N , (2/4)N , (3/4)N , N ]
+ *                   3                [ 0 , (1/8)N , ... , N ]
  *                   ...              ...
- *                   2^k              [ (1/k)N , ... , N ]                
+ *                   k                [ 0 , (1/2^k)N , ... , N ]
  *                   ...              ...
- *                   N                [ 1 , 2 , ... , N ]
+ *                   floor( log2 N )  [ 0 , 1 , 2 , ... , N ]
  *
- *                 hence, the number of possibilies is m = log2( N ).
+ *                 hence, the number of possibilities is floor( log2 N ) + 1.
  *                 The correspondence between dblReopt values and one of these
- *                 possibilities is done by dividing the [ 0 , 1 ] interval 
- *                 into m smaller intervals of equal size, and checking to 
- *                 which of these intervals dblReopt belongs. That is, if 
- *                 dblReopt \in k-th interval, then 2^k labels will be stored
- *                 in lab. In particular, it follows that:
+ *                 possibilities is k = floor( dblReopt * log2( N ) ). In
+ *                 particular, it follows that:
  *                 
- *                 dblReopt = 0 -> store only lab[ N ]
+ *                 dblReopt = 0 -> store only lab[ 0 ] and lab[ N ]
  *                 dblReopt = 1 -> store lab[ i ] for all i
  *
  *                 Intermediate dblReopt values are handled by:
- *                 - retrieving the interval k to which they belong
+ *                 - computing k as above
  *                 - defining a step:
- *                      step = N / 2^k
+ *                      step = floor( N / 2^k )
  *                   such that at each multiple i of step the corresponding 
  *                   labels are stored in lab[ i ]               
  *                                                                         */
