@@ -354,6 +354,14 @@ void solve_all( BinaryKnapsackBlock * b , std::vector< Slv > & slv ,
   const double lb = sl.s->get_lb();
   const double ub = sl.s->get_ub();
 
+  // a compute() with nothing changed in between gives the same answer, as
+  // when a branch-and-bound evaluates the same node twice
+  const std::string again = who + ": a second compute()";
+  if( check( sl.s->compute( false ) == Solver::kOK , again + " fails" ) ) {
+   const double v2 = sl.s->get_var_value();
+   check( close( v2 , value ) , again + " is worth " + str( v2 ) );
+   }
+
   if( sl.exact ) {
    check( close( value , opt ) , who + ": value " + str( value ) );
    check( close( lb , opt ) && close( ub , opt ) , who + ": bounds " +
@@ -389,7 +397,8 @@ void solve_all( BinaryKnapsackBlock * b , std::vector< Slv > & slv ,
    check( close( v , bound ) , who + ": the Solution is worth " + str( v ) +
           ", not " + str( bound ) );
    // the check of the Block agrees, on a solution with no fraction in it
-   if( std::all_of( in.I.begin() , in.I.end() , []( bool i ) { return i; } ) )
+   if( std::all_of( in.I.begin() , in.I.end() ,
+		    []( bool i ) { return( i ); } ) )
     check( b->is_sol_feasible( ks ) , who + ": is_sol_feasible() says no" );
    }
   delete sol;
@@ -1165,6 +1174,88 @@ void test_netcdf( void )
  round_trip( in , "netCDF, capacity 0" );
  }
 
+/// the Change of the Block through a netCDF file, and their apply() with
+/// the ModParam it is given
+
+void test_change_netcdf( void )
+{
+ using BC = BinaryKnapsackBlockChange;
+ const auto file = std::filesystem::temp_directory_path() /
+  ( "BinaryKnapsackBlock_change_" + std::to_string( std::random_device()() )
+    + ".nc4" );
+
+ const auto round_trip = [ & ]( const BC & chg , const std::string & what ) {
+  static_cast< const Change & >( chg ).serialize( file.string() );
+  std::unique_ptr< Change > back( Change::deserialize( file.string() ) );
+  std::filesystem::remove( file );
+  auto bc = dynamic_cast< BC * >( back.get() );
+  if( ! check( bc != nullptr , what + ": no Change back" ) )
+   return;
+  bool same = ( bc->type() == chg.type() ) && ( bc->data() == chg.data() ) &&
+              ( bc->num_items() == chg.num_items() );
+  for( Index k = 0 ; same && ( k < chg.num_items() ) ; ++k )
+   same = ( bc->item( k ) == chg.item( k ) );
+  check( same , what + ": the Change read back is not the one written" );
+  };
+
+ round_trip( BinaryKnapsackBlockSbstChange( BC::eChgWeight , { 7 , 2 } ,
+					     { 3 , 1 } ) ,
+	     "SbstChange of the weights" );
+ round_trip( BinaryKnapsackBlockSbstChange( BC::eFixX , { 1 } , { 4 } ) ,
+	     "SbstChange of a fixing" );
+ round_trip( BinaryKnapsackBlockSbstChange( BC::eUnfixX , {} , {} ) ,
+	     "empty SbstChange of an unfixing" );
+ round_trip( BinaryKnapsackBlockRngdChange( BC::eChgProfit , { 5 , 6 } ,
+					     Block::Range( 1 , 3 ) ) ,
+	     "RngdChange of the profits" );
+
+ // with eNoMod the change is done and no Modification is issued, with
+ // eNoBlck it is issued
+ Inst in;
+ in.C = 10;
+ in.W = { 5 , 4 , 6 , 3 , 2 };
+ in.P = { 8 , 6 , 9 , 4 , 1 };
+ in.I.assign( 5 , true );
+ auto b = build( in );
+ auto r = new ReadsSolver( Modification::eModPhys );
+ b->register_Solver( r );
+ const auto issued = [ & ]( void ) {
+  r->lock_Modification_list();
+  const auto n = r->get_Modification_list().size();
+  r->get_Modification_list().clear();
+  r->unlock_Modification_list();
+  return( n );
+  };
+ issued();
+
+ for( const auto mp : { eNoMod , eNoBlck } ) {
+  const std::string how = mp == eNoMod ? "eNoMod" : "eNoBlck";
+  const auto apply = [ & ]( BC && chg , const std::string & what ) {
+   std::unique_ptr< Change > undo( chg.apply( b , false , mp , mp ) );
+   const auto n = issued();
+   check( ( mp == eNoMod ) == ( n == 0 ) , what + " with " + how + ": " +
+	  std::to_string( n ) + " Modification issued" );
+   };
+  apply( BinaryKnapsackBlockSbstChange( BC::eFixX , { 1 , 0 } , { 3 , 1 } ) ,
+	 "SbstChange of a fixing" );
+  check( b->is_fixed( 3 ) && b->is_fixed( 1 ) , "SbstChange of a fixing "
+	 "with " + how + ": the items are not fixed" );
+  apply( BinaryKnapsackBlockSbstChange( BC::eUnfixX , {} , { 3 , 1 } ) ,
+	 "SbstChange of an unfixing" );
+  apply( BinaryKnapsackBlockRngdChange( BC::eFixX , { 1 , 1 } ,
+					Block::Range( 0 , 2 ) ) ,
+	 "RngdChange of a fixing" );
+  apply( BinaryKnapsackBlockRngdChange( BC::eUnfixX , {} ,
+					Block::Range( 0 , 2 ) ) ,
+	 "RngdChange of an unfixing" );
+  check( ! ( b->is_fixed( 0 ) || b->is_fixed( 1 ) || b->is_fixed( 3 ) ) ,
+	 "the unfixings with " + how + " leave something fixed" );
+  }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
 /// the R3 copy is the same problem, and the solutions go back and forth
 
 void test_R3_copy( void )
@@ -1520,6 +1611,7 @@ int main( void )
   { "abstract representation" , test_abstract_representation } ,
   { "feasibility" , test_feasibility } ,
   { "netCDF round trip" , test_netcdf } ,
+  { "the Change, by netCDF and applied" , test_change_netcdf } ,
   { "R3 copy" , test_R3_copy } ,
   { "fractional weights" , test_fractional_weights } ,
   { "rounding of the bounds" , test_rounding } ,

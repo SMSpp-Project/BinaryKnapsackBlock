@@ -117,7 +117,7 @@ create the `../extlib/makefile-paths` out of the
 `extlib/makefile-default-paths-*` for your OS `*` and edit the relevant bits
 (commenting out all the rest).
 
-Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-required-libraries)
+Check the [SMS++ installation wiki](https://gitlab.com/smspp/smspp-project/-/wikis/Customize-the-configuration#location-of-external-libraries)
 for further details.
 
 
@@ -179,13 +179,13 @@ conduct, and the process for submitting merge requests to us.
 
 ### Current Lead Authors
 
-- **Federica Di Pasquale**  
-  Dipartimento di Informatica  
-  Università di Pisa
-
 - **Francesca Demelas**  
   Laboratoire d'Informatique de Paris Nord  
   Universite' Sorbonne Paris Nord
+
+- **Federica Di Pasquale**  
+  Dipartimento di Informatica  
+  Università di Pisa
 
 - **Donato Meoli**  
   Dipartimento di Informatica  

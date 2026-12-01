@@ -11,11 +11,11 @@
  * greedy fill kept across the Changes (intIncremental == 1) is implemented
  * here.
  *
- * \author Antonio Frangioni \n
+ * \author Federica Di Pasquale \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \author Federica Di Pasquale \n
+ * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
@@ -37,7 +37,11 @@
 /*--------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
 #include <numeric>
+#include <typeinfo>
 
 #include "GreedyRelaxationBinaryKnapsackSolver.h"
 
@@ -46,6 +50,28 @@
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
+/*---------------------------- LOCAL FUNCTIONS -----------------------------*/
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// p as a T * if the dynamic type of *p is exactly T, else nullptr
+/** The addresses of the two type_info are compared, which does not walk the
+ * class hierarchy as a dynamic_cast does (comparing the names of the types
+ * as strings, when the type_info are not merged across shared libraries);
+ * a nullptr is not a proof that *p is not a T (it may be of a class derived
+ * from T, or have a type_info of another library), so the caller falls back
+ * to a dynamic_cast. */
+
+template< class T , class B >
+T * exact_cast( B * p ) {
+ return( ( p && ( & typeid( * p ) == & typeid( T ) ) )
+         ? static_cast< T * >( p ) : nullptr );
+ }
+
+}  // end( unnamed namespace )
 
 /*--------------------------------------------------------------------------*/
 /*----------------------------- STATIC MEMBERS -----------------------------*/
@@ -73,10 +99,13 @@ int GreedyRelaxationBinaryKnapsackSolver::compute( bool changedvars )
 
  update_instance();          // process all the pending modifications
 
- if( ! f_norm_valid )        // profits / weights / sense changed:
-  normalize_instance();      //  raw mirror -> normalized core
- else                        // only the fixings (possibly) changed:
-  refresh_fixings();         //  cheap single-pass refresh
+ if( ! f_norm_valid )      // profits / weights / sense changed:
+  normalize_instance();    //  raw mirror -> normalized core
+ else {                    // only the fixings changed, which
+  follow_fixings();        //  set_fixing() has queued, followed
+  if( f_fix_steps > f_N )  //  but not for too long [see
+   refresh_fixings();      //  follow_fixings()]
+  }
 
  obj = - Inf< double >();
 
@@ -86,8 +115,9 @@ int GreedyRelaxationBinaryKnapsackSolver::compute( bool changedvars )
   return( kInfeasible );
   }
 
- // solve the continuous knapsack
+ // solve the continuous knapsack, whose solution sync_x() writes
  obj = fractional_relaxation( f_fi );
+ f_x_valid = false;
 
  // the critical item, for branch(); with no critical item any index will do
  f_ci = f_fi.orig >= 0 ? Index( f_fi.orig ) : ( f_N ? f_N - 1 : 0 );
@@ -125,14 +155,11 @@ std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::branch( void )
  // throughout this subtree [see the branch() doc]; the pegged items are split
  // by the value they are stuck at
  Block::Subset peg0 , peg1;
- // the incumbent is read from the "DoubleProperties" universe of the
- // GlobalInformation, if any [see GlobalInformation.h]
- bool hasIncumbent = false;
+ // the incumbent is the value of the best solution found by anybody, not
+ // finite while there is none, and the pegging depends on it, so it is only
+ // done while local tightenings are sound [see GlobalInformation.h]
  double cutoff = 0;
- if( f_global_information )
-  if( auto universe = f_global_information->get_from_Universe< double >(
-							"DoubleProperties" ) )
-   hasIncumbent = universe->read( "incumbent" , cutoff );
+ const bool hasIncumbent = local_fixing_allowed() && incumbent( cutoff );
  if( hasIncumbent && ( f_fi.orig >= 0 ) ) {
   // the incumbent in the normalized (maximization) sense; the conservative
   // guard wards off pegging the optimum away by a floating-point whisker
@@ -140,15 +167,28 @@ std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::branch( void )
                       1e-9 * ( 1 + std::abs( cutoff ) );
   const Index ci = Index( f_fi.orig );
   const double rho = n_p[ ci ] / n_w[ ci ];   // critical efficiency
-  for( Index j = 0 ; j < f_N ; ++j ) {
-   if( ( ! n_in[ j ] ) || ( j == ci ) || ( ! v_I[ j ] ) )
-    continue;                  // not free, critical, or not integer
-   const double xj = f_x[ j ];                   // 0 or 1 (original space)
-   const char yj = n_comp[ j ] ? char( 1 - xj ) : char( xj );
-   const double margin = yj ? n_p[ j ] - rho * n_w[ j ]
-                            : rho * n_w[ j ] - n_p[ j ];
-   if( obj - margin <= zmax )
-    ( xj ? peg1 : peg0 ).push_back( j );
+  // a gap above the largest margin of any item pegs nothing, and then no
+  // item is looked at, nor any in a block of items whose largest margin is
+  // below it; the slack keeps the rounding of the envelope from skipping a
+  // scan that would peg
+  const double gap = obj - zmax;
+  const double slack = 1e-9 * ( 1 + std::abs( obj ) );
+  if( gap <= max_margin( rho ) + slack ) {
+   for( Index g = 0 ; g * MarginBlock < f_N ; ++g ) {
+    if( gap > max_margin( rho , g + 1 ) + slack )
+     continue;
+    const Index last = std::min( ( g + 1 ) * MarginBlock , f_N );
+    for( Index j = g * MarginBlock ; j < last ; ++j ) {
+     if( ( ! n_in[ j ] ) || ( j == ci ) || ( ! v_I[ j ] ) )
+      continue;  // not free, critical, or not integer
+     const double xj = fractional_x( j );  // 0 or 1 (original space)
+     const char yj = n_comp[ j ] ? char( 1 - xj ) : char( xj );
+     const double margin =
+       yj ? n_p[ j ] - rho * n_w[ j ] : rho * n_w[ j ] - n_p[ j ];
+     if( obj - margin <= zmax )
+      ( xj ? peg1 : peg0 ).push_back( j );
+     }
+    }
    }
   }
 
@@ -190,22 +230,50 @@ std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::branch( void )
 Change * GreedyRelaxationBinaryKnapsackSolver::apply( Change * chg ,
 						      bool doUndo )
 {
+ // the step of a tree, a Range (un)fixing with no undo asked, which is what
+ // a move between two nodes applies at nearly every step, is told by its
+ // exact type and applied with no further test
+ if( ! doUndo )
+  if( const auto rngd = exact_cast< BinaryKnapsackBlockRngdChange >( chg ) )
+   if( ( rngd->type() == BinaryKnapsackBlockChange::eFixX ) ||
+       ( rngd->type() == BinaryKnapsackBlockChange::eUnfixX ) ) {
+    if( f_incremental )
+     return( inc_step( rngd ) );
+    f_x_valid = false;  // the fixed items change [see sync_x()]
+    fix_range( *rngd );
+    return( nullptr );
+    }
+
  // a GroupChange (e.g., the composed undo of branching plus separation, see
  // BranchAndXSolver) is applied by decomposing it; the sub-undos are
- // composed back in reverse order
- if( auto grp = dynamic_cast< GroupChange * >( chg ) ) {
+ // composed back in reverse order; the Change of the Block, which a step
+ // of the tree is, is tested first, by its exact type before any
+ // dynamic_cast, since a tree applies a great many of them
+ BinaryKnapsackBlockChange * CHG =
+  exact_cast< BinaryKnapsackBlockRngdChange >( chg );
+ if( ! CHG )
+  CHG = exact_cast< BinaryKnapsackBlockSbstChange >( chg );
+ GroupChange * grp = nullptr;
+ if( ! CHG ) {
+  grp = exact_cast< GroupChange >( chg );
+  if( ! grp ) {
+   CHG = dynamic_cast< BinaryKnapsackBlockChange * >( chg );
+   if( ! CHG )
+    grp = dynamic_cast< GroupChange * >( chg );
+   }
+  }
+ if( ! CHG ) {
+  if( ! grp )
+   throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
+				 "apply: the Change must be a "
+				 "BinaryKnapsackBlockChange or a "
+				 "GroupChange" ) );
   GroupChange * undo = doUndo ? new GroupChange() : nullptr;
   for( auto sub : grp->sub_Changes() )
    if( auto u = apply( sub , doUndo ) ; u && undo )
     undo->add_front( u );
   return( undo );
   }
-
- auto CHG = dynamic_cast< BinaryKnapsackBlockChange * >( chg );
- if( ! CHG )
-  throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
-				"apply: the Change must be a "
-				"BinaryKnapsackBlockChange" ) );
 
  if( ( CHG->type() != BinaryKnapsackBlockChange::eFixX ) &&
      ( CHG->type() != BinaryKnapsackBlockChange::eUnfixX ) )
@@ -214,6 +282,7 @@ Change * GreedyRelaxationBinaryKnapsackSolver::apply( Change * chg ,
  if( f_incremental )
   return( inc_apply( CHG , doUndo ) );
 
+ f_x_valid = false;  // the fixed items change [see sync_x()]
  return( apply_to_mirror( CHG , doUndo ) );
 
  }  // end( GreedyRelaxationBinaryKnapsackSolver::apply )
@@ -224,8 +293,17 @@ Change * GreedyRelaxationBinaryKnapsackSolver::apply( Change * chg ,
 
 void GreedyRelaxationBinaryKnapsackSolver::sync_x( void )
 {
- if( ( ! f_incremental ) || f_x_valid )
+ if( f_x_valid )
   return;
+
+ if( ! f_incremental ) {  // the fill of fractional_relaxation()
+  if( f_norm_valid && f_ord_valid ) {
+   follow_fixings();
+   fractional_x();
+   }
+  f_x_valid = true;
+  return;
+  }
 
  // the items before the critical one in the efficiency order are taken,
  // those after it are not, the critical one is taken by f_ci_val; the
@@ -283,8 +361,9 @@ void GreedyRelaxationBinaryKnapsackSolver::inc_initialize( void )
  v_sorted.resize( f_N );
  v_sorted_pos.resize( f_N );
  std::iota( v_sorted.begin() , v_sorted.end() , 0 );
- std::sort( v_sorted.begin() , v_sorted.end() ,
-	    [ & ]( Index a , Index b ) { return( ratio( a ) > ratio( b ) ); } );
+ std::sort( v_sorted.begin() , v_sorted.end() , [ & ]( Index a , Index b ) {
+  return( ratio( a ) > ratio( b ) );
+  } );
  for( Index i = 0 ; i < f_N ; ++i )
   v_sorted_pos[ v_sorted[ i ] ] = i;
 
@@ -294,6 +373,7 @@ void GreedyRelaxationBinaryKnapsackSolver::inc_initialize( void )
  f_free_cap = f_Cap;
  v_ix.assign( f_N , 0 );
  v_skip.assign( f_N , false );
+ v_settled.assign( f_N , 0 );
 
  for( Index i = 0 ; i < f_N ; ++i ) {
   if( v_fxd[ i ] == 1 ) {         // fixed to 0
@@ -313,11 +393,13 @@ void GreedyRelaxationBinaryKnapsackSolver::inc_initialize( void )
   if( ( v_iw[ i ] >= 0 ) && ( v_ip[ i ] <= 0 ) ) {  // never convenient
    v_ix[ i ] = 0;
    v_skip[ i ] = true;
+   v_settled[ i ] = 1;
    }
   else
    if( ( v_iw[ i ] <= 0 ) && ( v_ip[ i ] >= 0 ) ) {  // always convenient
     v_ix[ i ] = 1;
     v_skip[ i ] = true;
+    v_settled[ i ] = 2;
     f_free_cap -= v_iw[ i ];
     f_iP += v_ip[ i ];
     }
@@ -332,7 +414,9 @@ void GreedyRelaxationBinaryKnapsackSolver::inc_initialize( void )
  // continuous relaxation may take a fraction of it, as the critical item
 
  f_iC = f_free_cap;
+ f_fix_P = f_iP;
  f_x_valid = false;
+ ++f_inc_epoch;          // the states carried by the Changes are older
 
  }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_initialize )
 
@@ -372,11 +456,15 @@ int GreedyRelaxationBinaryKnapsackSolver::inc_compute( void )
   f_iP += v_ip[ i ];
   }
 
- if( f_to_end )
+ // with every free item in the fill none is left to resume from, so that
+ // a compute() with no Change in between adds none of them again
+ if( f_to_end ) {
   f_ci = f_N ? v_sorted.back() : 0;
+  f_ssi = f_N;
+  }
 
  obj = f_iP + ( ( f_ci_val == 0 ) || ( f_ci_val == 1 ) ? 0
-	                                                : v_ip[ f_ci ] * f_ci_val );
+		: v_ip[ f_ci ] * f_ci_val );
 
  // the critical item, as fractional_relaxation() describes it
  if( f_to_end || ( ! f_N ) )
@@ -393,8 +481,37 @@ int GreedyRelaxationBinaryKnapsackSolver::inc_compute( void )
 
 /*--------------------------------------------------------------------------*/
 
-Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply(
-				  BinaryKnapsackBlockChange * chg , bool doUndo )
+inline Change * GreedyRelaxationBinaryKnapsackSolver::inc_step(
+  BinaryKnapsackBlockRngdChange * chg )
+{
+ // a Change of one item carrying the state of the current data, as those
+ // of a branching do [see inc_branch()], on the fill of the current data:
+ // the item is (un)fixed with no change to the fill, and the state is set
+ if( update_instance() )  // inc_apply() starts the fill again
+  f_inc_valid = false;
+ const auto & data = chg->data();
+ const auto [ first , last ] = chg->rng();
+ if( ( ! f_inc_valid ) || ( last != first + 1 ) || ( data.size() != 5 ) ||
+     ( data.back() != double( f_inc_epoch ) ) )
+  return( inc_apply( chg , false ) );
+
+ f_x_valid = false;
+ if( chg->type() == BinaryKnapsackBlockChange::eFixX )
+  inc_fix_item( first , data[ 0 ] , false );
+ else
+  inc_unfix_item( first , data[ 0 ] );
+ f_ssi = Index( data[ 1 ] );
+ f_iC = data[ 2 ];
+ f_iP = data[ 3 ];
+ return( nullptr );
+
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_step )
+
+/*--------------------------------------------------------------------------*/
+
+inline Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply(
+				  BinaryKnapsackBlockChange * chg ,
+				  bool doUndo )
 {
  // the fixings apply to the greedy fill of the current data
  if( update_instance() || ( ! f_inc_valid ) ) {
@@ -404,111 +521,172 @@ Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply(
 
  f_x_valid = false;
 
- // the items of the Change, and its data (copied, so that the Change can
- // be applied again)
+ // the items of a Range or of a Subset are read in place, with no virtual
+ // call for each item, those of any other Change through item()
+ if( const auto rngd = exact_cast< BinaryKnapsackBlockRngdChange >( chg ) ) {
+  const Index first = rngd->rng().first;
+  return( inc_apply_items(
+    chg , rngd->rng().second - first ,
+    [ first ]( Index h ) { return( first + h ); } , doUndo ) );
+  }
+ if( const auto sbst = exact_cast< BinaryKnapsackBlockSbstChange >( chg ) ) {
+  const auto & nms = sbst->nms();
+  return( inc_apply_items(
+    chg , Index( nms.size() ) , [ &nms ]( Index h ) { return( nms[ h ] ); } ,
+    doUndo ) );
+  }
+ return( inc_apply_items(
+   chg , chg->num_items() , [ chg ]( Index h ) { return( chg->item( h ) ); } ,
+   doUndo ) );
+
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_apply )
+
+/*--------------------------------------------------------------------------*/
+
+template< class Item >
+Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply_items(
+  BinaryKnapsackBlockChange * chg , Index n , Item item , bool doUndo )
+{
+ // the data of the Change, the first n of which are the values of the items
  const auto type = chg->type();
- auto sbst = dynamic_cast< BinaryKnapsackBlockSbstChange * >( chg );
- auto rngd = dynamic_cast< BinaryKnapsackBlockRngdChange * >( chg );
- if( ( ! sbst ) && ( ! rngd ) )
+ const auto & data = chg->data();
+ if( data.size() < n )
   throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
-				"inc_apply: the Change is neither a Subset "
-				"nor a Range one" ) );
+				"inc_apply: fewer data than items" ) );
 
- Block::Subset items;
- if( sbst )
-  items = sbst->nms();
- else
-  for( Index i = rngd->rng().first ; i < rngd->rng().second ; ++i )
-   items.push_back( i );
-
- std::vector< double > data = sbst ? sbst->data() : rngd->data();
-
- // the (fixing) Change of a branching carries in its last three positions
+ // the (fixing) Change of a branching carries in its last four positions
  // the state of the child [see branch()], and its (unfixing) undo that of
  // the parent: the position from which compute() resumes, the residual
- // capacity and the profit; the whole state is set, so that the Change can
- // be applied after any other Change, not only after the compute() of the
- // parent (say, by a worker re-applying the path to a node)
- const bool stated = ( items.size() + 3 == data.size() );
- const bool branching = stated && ( type == BinaryKnapsackBlockChange::eFixX );
- const bool restore = stated && ( type == BinaryKnapsackBlockChange::eUnfixX );
- std::vector< double > parent = { double( f_ssi ) , f_iC , f_iP };
- std::vector< double > state;
- if( branching || restore )
-  state.assign( data.begin() + items.size() , data.end() );
- data.resize( items.size() );
+ // capacity and the profit, and the epoch of the data they were computed
+ // on; the whole state is set, after the items have been (un)fixed with no
+ // change to the fill, so that the Change can be applied after any other
+ // Change, not only after the compute() of the parent (say, by a worker
+ // re-applying the path to a node), but only if it is of the current data:
+ // a state of before a Modification is not, and the fill is then started
+ // again from the first item, out of the fixed items alone, as it is after
+ // any Change that does not carry a current state
+ const bool fixing = ( type == BinaryKnapsackBlockChange::eFixX );
+ const bool current =
+   ( n + 4 == data.size() ) && ( data.back() == double( f_inc_epoch ) );
 
- if( branching ) {
-  f_ssi = Index( state[ 0 ] );
-  f_iC = state[ 1 ];
-  f_iP = state[ 2 ];
+ // the undo Change, of the same kind, which carries the state of the parent
+ // if this is a fixing, so that undoing it brings the parent back
+ Change * undo = doUndo ? inc_undo( chg , n , fixing ) : nullptr;
+
+ if( fixing )
+  for( Index h = 0 ; h < n ; ++h )
+   inc_fix_item( item( h ) , data[ h ] , ! current );
+ else
+  for( Index h = 0 ; h < n ; ++h )
+   inc_unfix_item( item( h ) , data[ h ] );
+
+ if( current ) {  // the child of a branching, or the parent
+  f_ssi = Index( data[ n ] );
+  f_iC = data[ n + 1 ];
+  f_iP = data[ n + 2 ];
   }
-
- // the undo Change, which carries the state of the parent if this is a
- // branching one, so that undoing it brings the parent back
- Change * undo = nullptr;
- if( doUndo ) {
-  const auto utype = ( type == BinaryKnapsackBlockChange::eFixX )
-                     ? BinaryKnapsackBlockChange::eUnfixX
-                     : BinaryKnapsackBlockChange::eFixX;
-  std::vector< double > udata( data );
-  if( branching )
-   udata.insert( udata.end() , parent.begin() , parent.end() );
-  if( sbst )
-   undo = new BinaryKnapsackBlockSbstChange( utype , std::move( udata ) ,
-					     Block::Subset( items ) );
-  else
-   undo = new BinaryKnapsackBlockRngdChange( utype , std::move( udata ) ,
-					     Block::Range( rngd->rng() ) );
-  }
-
- for( Index h = 0 ; h < items.size() ; ++h )
-  if( type == BinaryKnapsackBlockChange::eUnfixX )
-   inc_unfix_item( items[ h ] , data[ h ] );
-  else
-   inc_fix_item( items[ h ] , data[ h ] );
-
- if( restore ) {  // the undo of a branching: the parent comes back
-  f_ssi = Index( state[ 0 ] );
-  f_iC = state[ 1 ];
-  f_iP = state[ 2 ];
+ else {  // no state of the current data: fill again
+  f_ssi = 0;
+  f_iC = f_free_cap;
+  f_iP = f_fix_P;
   }
 
  return( undo );
 
- }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_apply )
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_apply_items )
+
+/*--------------------------------------------------------------------------*/
+
+Change * GreedyRelaxationBinaryKnapsackSolver::inc_undo(
+  BinaryKnapsackBlockChange * chg , Index n , bool fixing )
+{
+ const auto & data = chg->data();
+ const auto utype = fixing ? BinaryKnapsackBlockChange::eUnfixX
+			   : BinaryKnapsackBlockChange::eFixX;
+ std::vector< double > udata;
+ udata.reserve( n + 4 );
+ udata.assign( data.begin() , data.begin() + n );
+ if( fixing )
+  udata.insert( udata.end() ,
+		{ double( f_ssi ) , f_iC , f_iP , double( f_inc_epoch ) } );
+
+ auto rngd = exact_cast< BinaryKnapsackBlockRngdChange >( chg );
+ auto sbst =
+   rngd ? nullptr : exact_cast< BinaryKnapsackBlockSbstChange >( chg );
+ if( ( ! rngd ) && ( ! sbst ) ) {
+  rngd = dynamic_cast< BinaryKnapsackBlockRngdChange * >( chg );
+  if( ! rngd )
+   sbst = dynamic_cast< BinaryKnapsackBlockSbstChange * >( chg );
+  }
+ if( rngd )
+  return( new BinaryKnapsackBlockRngdChange( utype , std::move( udata ) ,
+					      Block::Range( rngd->rng() ) ) );
+ if( sbst )
+  return( new BinaryKnapsackBlockSbstChange( utype , std::move( udata ) ,
+					      Block::Subset( sbst->nms() ) ) );
+ throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
+			       "inc_apply: the Change is neither a Subset "
+			       "nor a Range one" ) );
+
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_undo )
 
 /*--------------------------------------------------------------------------*/
 
 std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::inc_branch(
 								       void )
 {
- // the data of each child are the value the critical item is fixed to, the
- // position from which compute() resumes, the residual capacity after the
- // fixing and the profit of the child, the last three being what apply()
- // takes as the state of the child
+ // the data of each child are the value the critical item is fixed to (in
+ // the space of the Block, which for a complemented item is the opposite of
+ // that of the fill), the position from which compute() resumes, the
+ // residual capacity after the fixing, the profit of the child and the
+ // epoch of the data, the last four being what apply() takes as the state
+ // of the child
+ const double epoch = double( f_inc_epoch );
+ const double take = v_icomp[ f_ci ] ? 0.0 : 1.0;  // the item in the fill
+ const double leave = 1.0 - take;                   // the item out of it
 
- if( f_free_cap - v_iw[ f_ci ] < 0 ) {  // only the child at 0
+ // leaving out the child that takes the critical item, empty under the
+ // current data, is a reduction valid for these data only: it is not done
+ // when the tree is retained across changes of the data [see
+ // GlobalInformation::str_LocalFixingAllowed]
+ if( local_fixing_allowed() && ( f_free_cap - v_iw[ f_ci ] < 0 ) ) {
   std::vector< Change * > branches( 1 );
   branches[ 0 ] = new BinaryKnapsackBlockRngdChange(
 			   BinaryKnapsackBlockChange::eFixX ,
-			   std::vector< double >{ 0.0 , double( f_ssi ) , f_iC ,
-						  f_iP } ,
+			   std::vector< double >{ leave , double( f_ssi ) ,
+						  f_iC , f_iP , epoch } ,
 			   std::make_pair( f_ci , f_ci + 1 ) );
   return( branches );
   }
 
+ // the child that takes the critical item, which does not fit, gives back
+ // the items before it, from the last, until the capacity is enough, and
+ // resumes from the last one given back [see inc_fix_item()]
+ Index ssi = f_ssi;
+ double iC = f_iC - v_iw[ f_ci ];
+ double iP = f_iP + v_ip[ f_ci ];
+ if( iC < 0 )
+  for( int j = int( v_sorted_pos[ f_ci ] ) ; j >= 0 ; --j ) {
+   const Index z = v_sorted[ j ];
+   if( v_skip[ z ] || ( z == f_ci ) )
+    continue;
+   iP -= v_ip[ z ];
+   iC += v_iw[ z ];
+   if( iC >= 0 ) {
+    ssi = j;
+    break;
+    }
+   }
+
  std::vector< Change * > branches( 2 );
  branches[ 0 ] = new BinaryKnapsackBlockRngdChange(
-			   BinaryKnapsackBlockChange::eFixX ,
-			   std::vector< double >{ 1.0 , double( f_ssi ) ,
-						  f_iC - v_iw[ f_ci ] ,
-						  f_iP + v_ip[ f_ci ] } ,
-			   std::make_pair( f_ci , f_ci + 1 ) );
+   BinaryKnapsackBlockChange::eFixX ,
+   std::vector< double >{ take , double( ssi ) , iC , iP , epoch } ,
+   std::make_pair( f_ci , f_ci + 1 ) );
  branches[ 1 ] = new BinaryKnapsackBlockRngdChange(
 			   BinaryKnapsackBlockChange::eFixX ,
-			   std::vector< double >{ 0.0 , double( f_ssi ) , f_iC ,
-						  f_iP } ,
+			   std::vector< double >{ leave , double( f_ssi ) ,
+						  f_iC , f_iP , epoch } ,
 			   std::make_pair( f_ci , f_ci + 1 ) );
  return( branches );
 
@@ -516,29 +694,89 @@ std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::inc_branch(
 
 /*--------------------------------------------------------------------------*/
 
-void GreedyRelaxationBinaryKnapsackSolver::inc_unfix_item( Index i ,
-							   double value )
+bool GreedyRelaxationBinaryKnapsackSolver::local_fixing_allowed( void )
 {
+ if( ( ! f_lfa_cell ) && f_global_information ) {
+  auto cells = f_global_information->get_from_Universe<
+                std::atomic< bool > >( GlobalInformation::str_AtomicFlags );
+  if( cells && cells->contains( GlobalInformation::str_LocalFixingAllowed ) ) {
+   f_lfa_cell = &( ( *cells )[ GlobalInformation::str_LocalFixingAllowed ] );
+   f_lfa_cells = std::move( cells );
+   }
+  }
+
+ return( f_lfa_cell ? f_lfa_cell->load() : true );
+
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::local_fixing_allowed )
+
+/*--------------------------------------------------------------------------*/
+
+bool GreedyRelaxationBinaryKnapsackSolver::incumbent( double & value )
+{
+ if( ( ! f_inc_cell ) && f_global_information ) {
+  auto cells = f_global_information->get_from_Universe<
+                std::atomic< double > >(
+                 GlobalInformation::str_AtomicScalars );
+  if( cells && cells->contains( GlobalInformation::str_Incumbent ) ) {
+   f_inc_cell = &( ( *cells )[ GlobalInformation::str_Incumbent ] );
+   f_inc_cells = std::move( cells );
+   }
+  }
+
+ if( ! f_inc_cell )
+  return( false );
+ value = f_inc_cell->load();
+ return( std::isfinite( value ) );
+
+ }  // end( GreedyRelaxationBinaryKnapsackSolver::incumbent )
+
+/*--------------------------------------------------------------------------*/
+
+inline void GreedyRelaxationBinaryKnapsackSolver::inc_unfix_item( Index i ,
+							   double x )
+{
+ const double value = v_icomp[ i ] ? 1 - x : x;  // in the space of the fill
  v_skip[ i ] = false;
  f_free_cap += value * v_iw[ i ];
+ f_fix_P -= value * v_ip[ i ];
+ // an item settled by its signs goes back where they put it
+ if( v_settled[ i ] ) {
+  v_skip[ i ] = true;
+  v_ix[ i ] = v_settled[ i ] == 2 ? 1 : 0;
+  if( v_settled[ i ] == 2 ) {
+   f_free_cap -= v_iw[ i ];
+   f_fix_P += v_ip[ i ];
+   }
+  }
  f_ssi = std::min( f_ssi , v_sorted_pos[ i ] );
 
  }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_unfix_item )
 
 /*--------------------------------------------------------------------------*/
 
-void GreedyRelaxationBinaryKnapsackSolver::inc_fix_item( Index i ,
-							 double value )
+inline void GreedyRelaxationBinaryKnapsackSolver::inc_fix_item( Index i ,
+								double x ,
+								bool fill )
 {
- if( ( value != 0 ) && ( value != 1 ) )
+ if( ( x != 0 ) && ( x != 1 ) )
   throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
 				"inc_fix_item: the value of a fixing must "
 				"be 0 or 1" ) );
+ const double value = v_icomp[ i ] ? 1 - x : x;  // in the space of the fill
 
- v_ix[ i ] = v_icomp[ i ] ? 1 - value : value;
+ // an item settled by its signs (which a Change of a tree retained across
+ // a Modification may fix) leaves where they put it first
+ if( v_skip[ i ] && ( v_settled[ i ] == 2 ) ) {
+  f_free_cap += v_iw[ i ];
+  f_fix_P -= v_ip[ i ];
+  }
+ v_ix[ i ] = x;
  f_free_cap -= value * v_iw[ i ];
+ f_fix_P += value * v_ip[ i ];
  v_skip[ i ] = true;
  f_ci = i;
+ if( ! fill )
+  return;
  const Index pos = v_sorted_pos[ i ];
 
  // takes out of the greedy fill the free items from position a to b

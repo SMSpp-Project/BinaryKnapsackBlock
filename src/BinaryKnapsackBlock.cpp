@@ -6,20 +6,20 @@
  * implements the Block concept for a Knapsack problem with linear objective
  * and both integer and continuous variables.
  *
- * \author Federica Di Pasquale \n
- *         Dipartimento di Informatica \n
- *         Universita' di Pisa \n
- *
  * \author Francesca Demelas \n
  *         Laboratoire d'Informatique de Paris Nord \n
  *         Universite' Sorbonne Paris Nord \n
+ *
+ * \author Federica Di Pasquale \n
+ *         Dipartimento di Informatica \n
+ *         Universita' di Pisa \n
  *
  * \author Antonio Frangioni \n
  *         Dipartimento di Informatica \n
  *         Universita' di Pisa \n
  *
- * \copyright &copy; by Federica Di Pasquale, Antonio Frangioni,
- *                      Francesca Demelas
+ * \copyright &copy; by Francesca Demelas, Federica Di Pasquale,
+ *                      Antonio Frangioni
  */
 /*--------------------------------------------------------------------------*/
 /*---------------------------- IMPLEMENTATION ------------------------------*/
@@ -119,13 +119,16 @@ void BinaryKnapsackBlock::load( Index n , double Capacity ,
  // sanity checks 
 
  if( Weights.size() != n )
-  throw( std::invalid_argument( "Vector of Weights of the wrong size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                "vector of Weights of the wrong size" ) );
 
  if( Profits.size() != n )
-  throw( std::invalid_argument( "Vector of Profits of the wrong size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                "vector of Profits of the wrong size" ) );
  
  if( ( ! Integrality.empty() ) && ( Integrality.size() != n ) )
-  throw( std::invalid_argument( "Vector of Integrality of the wrong size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                "vector of Integrality of the wrong size" ) );
  
  // call load( , , && , && , && ) on newly constructed copies
  load( n , Capacity , std::vector< double >( Weights ) ,
@@ -146,13 +149,16 @@ void BinaryKnapsackBlock::load( Index n , double Capacity ,
  // sanity checks 
 
  if( Weights.size() != n )
-  throw( std::invalid_argument( "Vector of Weights of the wrong size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                "vector of Weights of the wrong size" ) );
 
  if( Profits.size() != n )
-  throw( std::invalid_argument( "Vector of Profits of the wrong size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                "vector of Profits of the wrong size" ) );
 
  if( ( ! Integrality.empty() ) && ( Integrality.size() != n ) )
-   throw( std::invalid_argument( "Vector of Integrality of the wrong size" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::load: "
+                                 "vector of Integrality of the wrong size" ) );
 
  // erase previous instance, if any
  if( get_NItems() )
@@ -268,24 +274,28 @@ void BinaryKnapsackBlock::deserialize( const netCDF::NcGroup & group )
  // read problem data 
  netCDF::NcDim ni = group.getDim( "NItems" );
  if( ni.isNull() )
-  throw( std::logic_error( "NItems dimension is required" ) );
+  throw( std::logic_error( "BinaryKnapsackBlock::deserialize: "
+                           "NItems dimension is required" ) );
  Index n = ni.getSize();
 
  netCDF::NcDim c = group.getDim( "Capacity" );
  if( c.isNull() )
-  throw( std::logic_error( "Capacity is required" ) );
+  throw( std::logic_error( "BinaryKnapsackBlock::deserialize: "
+                           "Capacity is required" ) );
  f_C = c.getSize();
 
  netCDF::NcVar w = group.getVar( "Weights" );
  if( w.isNull() )
-  throw( std::logic_error( "Weights are required" ) );
+  throw( std::logic_error( "BinaryKnapsackBlock::deserialize: "
+                           "Weights are required" ) );
  
  v_W.resize( n );
  w.getVar( v_W.data() );
 
  netCDF::NcVar p = group.getVar( "Profits" );
  if( p.isNull() )
-  throw( std::logic_error( "Profits are required" ) );
+  throw( std::logic_error( "BinaryKnapsackBlock::deserialize: "
+                           "Profits are required" ) );
  
  v_P.resize( n );
  p.getVar( v_P.data() );
@@ -355,7 +365,7 @@ void BinaryKnapsackBlock::generate_abstract_variables( Configuration * stvv )
    }
   }
 
- add_static_variable( v_x );
+ add_static_variable( v_x , "x_knapsack" );
 
  AR |= HasVar;
 
@@ -419,7 +429,7 @@ void BinaryKnapsackBlock::generate_objective( Configuration * objc )
 bool BinaryKnapsackBlock::is_feasible( bool useabstract , 
                                        Configuration * fsbc )
 {
- double eps = 0;
+ double eps = DefaultFeasTol;
  bool rel_viol = true;
 
  // the tolerance, and whether it is relative, out of a Configuration;
@@ -458,7 +468,8 @@ bool BinaryKnapsackBlock::is_feasible( bool useabstract ,
   tot_weight += v_W[ i ] * get_x( i ); 
 
  return( tot_weight - f_C <=
-	 ( rel_viol ? eps * std::max( double( 1 ) , std::abs( f_C ) ) : eps ) );
+	 ( rel_viol ? eps * std::max( double( 1 ) , std::abs( f_C ) ) :
+	   eps ) );
 
  } // end( BinaryKnapsackBlock::is_feasible )
 
@@ -543,13 +554,15 @@ Block * BinaryKnapsackBlock::get_R3_Block( Configuration * r3bc ,
              Block * base , Block * father )
 {
  if( r3bc != nullptr )
-  throw( std::invalid_argument( "non-nullptr R3B Configuration" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::get_R3_Block: "
+                                "non-nullptr R3B Configuration" ) );
 
  BinaryKnapsackBlock * BKB;
  if( base ) {
   BKB = dynamic_cast< BinaryKnapsackBlock * >( base );
   if( ! BKB )
-   throw( std::invalid_argument( "base is not a BinaryKnapsackBlock" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::get_R3_Block: "
+                                 "base is not a BinaryKnapsackBlock" ) );
   }
  else
   BKB = new BinaryKnapsackBlock( father );
@@ -569,12 +582,14 @@ void BinaryKnapsackBlock::map_back_solution( Block * R3B ,
 {
  BinaryKnapsackBlock * BKB = dynamic_cast< BinaryKnapsackBlock * >( R3B );
  if( ! BKB )
-  throw( std::invalid_argument( "R3B is not a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::map_back_solution: "
+                                "R3B is not a BinaryKnapsackBlock" ) );
 
  // check if the size of the variables are equal. Better not to use NItems
  // to allow different formulations.
  if( BKB->v_x.size() != v_x.size() )
-  throw( std::invalid_argument( "incompatible variables size" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::map_back_solution: "
+                                "incompatible variables size" ) );
 
  // copy solution
  doubleVec xSol( v_x.size() );
@@ -592,7 +607,8 @@ void BinaryKnapsackBlock::map_forward_solution( Block * R3B ,
  // fantastically dirty trick
  BinaryKnapsackBlock * BKB = dynamic_cast< BinaryKnapsackBlock * >( R3B );
  if( ! BKB )
-  throw( std::invalid_argument( "R3B is not a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::map_forward_solution: "
+                                "R3B is not a BinaryKnapsackBlock" ) );
 
  BKB->map_back_solution( this , r3bc , solc );
  }
@@ -683,7 +699,8 @@ void BinaryKnapsackBlock::set_x( c_dblVec_it xSol , c_Subset & nms )
  bool BinaryKnapsackBlock::is_fixed( Index i ) const { 
   
   if( i >= v_fxd.size() )
-    throw( std::invalid_argument( "Invalid index of the item" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlock::is_fixed: "
+                                  "invalid index of the item" ) );
   
   if( v_fxd[ i ] == 0 )
    return( false );
@@ -1085,7 +1102,8 @@ void BinaryKnapsackBlock::chg_weight( double NWeight , Index item ,
                                       ModParam issueMod , ModParam issueAMod )
 {
  if( item >= get_NItems() )
-  throw( std::invalid_argument( "invalid item" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::chg_weight: "
+                                "invalid item" ) );
 
  if( v_W[ item ] == NWeight )  // nothing to do
   return;
@@ -1645,7 +1663,9 @@ void BinaryKnapsackBlock::guts_of_add_Modification( c_p_Mod mod ,
     }
    }
 
-  throw( std::invalid_argument( "illegal Modification to Linear Function" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                "guts_of_add_Modification: illegal "
+                                "Modification to Linear Function" ) );
   }
 
  // C05FunctionModLinSbst - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -1694,39 +1714,49 @@ void BinaryKnapsackBlock::guts_of_add_Modification( c_p_Mod mod ,
      }
    }
 
-  throw( std::invalid_argument( "illegal Modification to Linear Function" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                "guts_of_add_Modification: illegal "
+                                "Modification to Linear Function" ) );
   }
 
  // RowConstraintMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  if( auto tmod = dynamic_cast< const RowConstraintMod * >( mod ) ) {
   if( ! ( AR & HasCns ) )
-   throw( std::invalid_argument( "Modification to non-constructed constraint "
-         ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                 "guts_of_add_Modification: Modification to "
+                                 "non-constructed constraint" ) );
  
    auto cp = dynamic_cast< FRowConstraint * >( tmod->constraint() );
    if( ! cp )
-    throw( std::invalid_argument( "invalid Modification to Constraint" ) ); 
+    throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                  "guts_of_add_Modification: invalid "
+                                  "Modification to Constraint" ) );
 
   if( tmod->type() == RowConstraintMod::eChgRHS ) {
    chg_capacity( cp->get_rhs(), make_par( eNoBlck , chnl ) , eDryRun );
    return; 
    }
 
-  throw( std::invalid_argument( "illegal Modification to Constraint" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                "guts_of_add_Modification: illegal "
+                                "Modification to Constraint" ) );
   }
 
  // VariableMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
  if( auto tmod = dynamic_cast< const VariableMod * >( mod ) ) {
   auto xi = dynamic_cast< ColVariable * const >( tmod->variable() );
   if( ! xi )
-   throw( std::logic_error( "Modification to wrong type of Variable" ) );
+   throw( std::logic_error( "BinaryKnapsackBlock::guts_of_add_Modification: "
+                            "Modification to wrong type of Variable" ) );
 
   int i = p2i_x( xi );
 
   auto new_state = tmod->new_state();  // get new state of the variable
   if( ( ! ColVariable::is_unitary( new_state ) ) ||
       ( ! ColVariable::is_positive( new_state ) ) )
-   throw( std::invalid_argument( "invalid ColVariable Modification" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                 "guts_of_add_Modification: invalid "
+                                 "ColVariable Modification" ) );
 
   auto old_state = tmod->old_state();  // get old state of the variable
 
@@ -1752,8 +1782,9 @@ void BinaryKnapsackBlock::guts_of_add_Modification( c_p_Mod mod ,
  // ObjectiveMod - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
  if( auto tmod = dynamic_cast< const ObjectiveMod * >( mod ) ) {
   if( ! ( AR & HasObj ) )  // check if the objective exists
-   throw( std::invalid_argument( "Modification to non-constructed objective" )
-    );
+   throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                 "guts_of_add_Modification: Modification to "
+                                 "non-constructed objective" ) );
 
   auto obj = dynamic_cast< Objective * >( & f_obj );
   if( tmod->of() == obj ) {
@@ -1762,7 +1793,9 @@ void BinaryKnapsackBlock::guts_of_add_Modification( c_p_Mod mod ,
    return;
    }
 
-  throw( std::invalid_argument( "Modification to the wrong objective" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                "guts_of_add_Modification: Modification to "
+                                "the wrong objective" ) );
   }
 
  // any other Modification leaves the data as they are: every Modification
@@ -1842,7 +1875,8 @@ void BinaryKnapsackSolution::read( const Block * const block )
 {
  auto BKB = dynamic_cast< const BinaryKnapsackBlock * >( block );
  if( ! BKB )
-  throw( std::invalid_argument( "block is not a BinaryKnapsackBlock" ));
+  throw( std::invalid_argument( "BinaryKnapsackSolution::read: "
+                                "block is not a BinaryKnapsackBlock" ) );
 
  v_x.resize( BKB->get_NItems() );
 
@@ -1858,11 +1892,13 @@ void BinaryKnapsackSolution::write( Block * const block )
 {
  auto BKB = dynamic_cast< BinaryKnapsackBlock * >( block );
  if( ! BKB )
-  throw( std::invalid_argument( "block is not a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackSolution::write: "
+                                "block is not a BinaryKnapsackBlock" ) );
 
  if( ! v_x.empty() ) {
   if( v_x.size() < BKB->get_NItems() )
-   throw( std::invalid_argument( "incompatible variables size" ) );
+   throw( std::invalid_argument( "BinaryKnapsackSolution::write: "
+                                 "incompatible variables size" ) );
 
   auto vxi = v_x.begin();
   for( auto & xi : BKB->v_x )
@@ -1912,12 +1948,13 @@ void BinaryKnapsackSolution::sum( const Solution * solution ,
 {
  auto BKB = dynamic_cast< const BinaryKnapsackSolution * >( solution );
  if( ! BKB )
-  throw( std::invalid_argument( "solution is not a BinaryKnapsackSolution" )
-   );
+  throw( std::invalid_argument( "BinaryKnapsackSolution::sum: "
+                                "solution is not a BinaryKnapsackSolution" ) );
 
  if( ! v_x.empty() ) {
   if( v_x.size() != BKB->v_x.size() )
-   throw( std::invalid_argument( "incompatible variables size" ) );
+   throw( std::invalid_argument( "BinaryKnapsackSolution::sum: "
+                                 "incompatible variables size" ) );
   
   for( Index i = 0 ; i < v_x.size() ; i++ )
    v_x[ i ] += BKB->v_x[ i ] * multiplier;
@@ -1951,12 +1988,14 @@ Change * BinaryKnapsackBlockChange::apply( Block * block ,
  
  auto BKB = dynamic_cast< BinaryKnapsackBlock * >( block );
  if( ! BKB )
-  throw( std::invalid_argument( "Block must be a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlockChange::apply: "
+                                "Block must be a BinaryKnapsackBlock" ) );
 
  switch( f_type ) {
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eEmpty:
-   throw( std::invalid_argument( "Empty BinaryKnapsackBlockChange" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockChange::apply: "
+                                 "empty BinaryKnapsackBlockChange" ) );
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eChgSense: {
 
@@ -1997,8 +2036,9 @@ Change * BinaryKnapsackBlockChange::apply( Block * block ,
    }
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   default:
-   throw( std::invalid_argument( 
-          "BinaryKnapsackBlockChange type not supported" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockChange::apply: "
+                                 "BinaryKnapsackBlockChange type not "
+                                 "supported" ) );
   }
  }
 
@@ -2011,18 +2051,21 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
  
  auto BKB = dynamic_cast< BinaryKnapsackBlock * >( block );
  if( ! BKB )
-  throw( std::invalid_argument( "Block must be a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                "Block must be a BinaryKnapsackBlock" ) );
 
  switch( f_type ) {
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eEmpty:
-   throw( std::invalid_argument( "Empty BinaryKnapsackBlockChange" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                 "empty BinaryKnapsackBlockChange" ) );
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eChgWeight: {
 
    // check data size and range 
    if( v_data.size() != f_rng.second - f_rng.first )
-    throw( std::invalid_argument( "v_data.size() != range size" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                  "v_data.size() != range size" ) );
 
    Change * undoChg = nullptr;
 
@@ -2045,7 +2088,8 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
   
    // check data size and range 
    if( v_data.size() != f_rng.second - f_rng.first )
-    throw( std::invalid_argument( "v_data.size() != range size" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                  "v_data.size() != range size" ) );
 
    Change * undoChg = nullptr;
 
@@ -2068,7 +2112,8 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
   
    // check data size and range 
    if( v_data.size() != f_rng.second - f_rng.first )
-    throw( std::invalid_argument( "v_data.size() != range size" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                  "v_data.size() != range size" ) );
 
    Change * undoChg = nullptr;
 
@@ -2092,14 +2137,16 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
 
    // check data size and range 
    if( v_data.size() != f_rng.second - f_rng.first )
-    throw( std::invalid_argument( "v_data.size() != range size" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                  "v_data.size() != range size" ) );
 
    // if some of the variables are already fixed, throw an exception. This is
    // needed to provide an undo change 
    for( Index i = f_rng.first ; i < f_rng.second ; ++i ) {
     if( BKB->is_fixed( i ) )
-     throw( std::invalid_argument( "variable " + std::to_string( i ) + 
-                                   " already fixed" ) ); 
+     throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::"
+                                   "apply: variable " + std::to_string( i ) +
+                                   " already fixed" ) );
     }
 
    Change * undoChg = nullptr;
@@ -2123,8 +2170,9 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
    // needed to provide an undo change 
    for( Index i = f_rng.first ; i < f_rng.second ; ++i ) {
     if( ! BKB->is_fixed( i ) )
-     throw( std::invalid_argument( "variable " + std::to_string( i ) + 
-                                   " is not fixed" ) ); 
+     throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::"
+                                   "apply: variable " + std::to_string( i ) +
+                                   " is not fixed" ) );
     }
 
    Change * undoChg = nullptr;
@@ -2138,14 +2186,15 @@ Change * BinaryKnapsackBlockRngdChange::apply( Block * block ,
     }
 
    // Change data
-   BKB->unfix_x( f_rng );
+   BKB->unfix_x( f_rng , issueMod , issueAMod );
 
    return( undoChg );
    }
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   default:
-   throw( std::invalid_argument( 
-          "BinaryKnapsackBlockChange type not supported" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockRngdChange::apply: "
+                                 "BinaryKnapsackBlockChange type not "
+                                 "supported" ) );
   }
 
  }
@@ -2159,18 +2208,21 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
  auto BKB = dynamic_cast< BinaryKnapsackBlock * >( block );
  if( ! BKB )
-  throw( std::invalid_argument( "Block must be a BinaryKnapsackBlock" ) );
+  throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                "Block must be a BinaryKnapsackBlock" ) );
 
  switch( f_type ) {
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eEmpty:
-   throw( std::invalid_argument( "Empty BinaryKnapsackBlockChange" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                 "empty BinaryKnapsackBlockChange" ) );
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   case eChgWeight: {
 
    // check data size and subset size 
    if( v_data.size() != v_nms.size() )
-    throw( std::invalid_argument( "v_data.size() != v_nms.size()" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                  "v_data.size() != v_nms.size()" ) );
 
    Change * undoChg = nullptr;
 
@@ -2193,7 +2245,8 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
    // check data size and subset size 
    if( v_data.size() != v_nms.size() )
-    throw( std::invalid_argument( "v_data.size() != v_nms.size()" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                  "v_data.size() != v_nms.size()" ) );
 
    Change * undoChg = nullptr;
 
@@ -2216,7 +2269,8 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
    // check data size and subset size 
    if( v_data.size() != v_nms.size() )
-    throw( std::invalid_argument( "v_data.size() != v_nms.size()" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                  "v_data.size() != v_nms.size()" ) );
    
    Change * undoChg = nullptr;
 
@@ -2241,14 +2295,16 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
    // check data size and subset size 
    if( v_data.size() != v_nms.size() )
-    throw( std::invalid_argument( "v_data.size() != v_nms.size()" ) );
+    throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                  "v_data.size() != v_nms.size()" ) );
 
    // if some of the variables are already fixed, throw an exception. This is
    // needed to provide an undo change 
    for( Index i : v_nms ) {
     if( BKB->is_fixed( i ) )
-     throw( std::invalid_argument( "variable " + std::to_string( i ) + 
-                                   " already fixed" ) ); 
+     throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::"
+                                   "apply: variable " + std::to_string( i ) +
+                                   " already fixed" ) );
     }
 
    Change * undoChg = nullptr;
@@ -2262,7 +2318,8 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
    
    // Change data
    std::vector< bool > new_x( v_data.begin() , v_data.end() ); 
-   BKB->fix_x( new_x.begin() , Subset( v_nms ) , issueMod , issueAMod );
+   BKB->fix_x( new_x.begin() , Subset( v_nms ) , false , issueMod ,
+               issueAMod );
 
    return( undoChg );
    }
@@ -2273,8 +2330,9 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
    // needed to provide an undo change 
    for( Index i : v_nms ) {
     if( ! BKB->is_fixed( i ) )
-     throw( std::invalid_argument( "variable " + std::to_string( i ) + 
-                                   " is not fixed" ) ); 
+     throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::"
+                                   "apply: variable " + std::to_string( i ) +
+                                   " is not fixed" ) );
     }
 
    Change * undoChg = nullptr;
@@ -2289,14 +2347,15 @@ Change * BinaryKnapsackBlockSbstChange::apply( Block * block ,
 
 
    // Change data
-   BKB->unfix_x( Subset( v_nms ) );
+   BKB->unfix_x( Subset( v_nms ) , false , issueMod , issueAMod );
 
    return( undoChg );
    }
   //- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
   default:
-   throw( std::invalid_argument( 
-          "BinaryKnapsackBlockChange type not supported" ) );
+   throw( std::invalid_argument( "BinaryKnapsackBlockSbstChange::apply: "
+                                 "BinaryKnapsackBlockChange type not "
+                                 "supported" ) );
   }
  }
 
