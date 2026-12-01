@@ -84,15 +84,19 @@ namespace SMSpp_di_unipi_it
  *
  * - 0 (the default): each compute() normalizes the instance (unless only the
  *   fixings have changed) and fills the whole knapsack again, as described
- *   in BinaryKnapsackSolver; branch() also pegs, by reduced cost, the items
- *   that cannot improve on the incumbent [see branch()];
+ *   in BinaryKnapsackSolver; when an incumbent is known and local fixings
+ *   are allowed [see GlobalInformation::str_Incumbent and
+ *   GlobalInformation::str_LocalFixingAllowed], branch() also pegs, by
+ *   reduced cost, the items that cannot improve on it [see branch()];
  *
  * - 1: the greedy fill is kept across the Changes: a fixing updates the
  *   residual capacity and the profit accumulated so far, and moves the
  *   position in the efficiency order from which the next compute() resumes
  *   the search of the critical item, instead of restarting it from the
  *   first item; branch() passes to each child the state of its greedy fill,
- *   and the undo of a branching brings back the state of the parent. Any
+ *   and gives only the child that leaves out the critical item when that
+ *   does not fit and local fixings are allowed; the undo of a branching
+ *   brings back the state of the parent. Any
  *   Modification of the Block, instead, makes the next compute() rebuild
  *   the greedy fill from the data.
  *
@@ -596,7 +600,7 @@ private:
 
  std::vector< double > v_ip;    ///< profits, normalized and complemented
  std::vector< double > v_iw;    ///< weights, complemented
- std::vector< bool > v_icomp;   ///< whether each item is complemented
+ std::vector< char > v_icomp;   ///< whether each item is complemented
  std::vector< double > v_ix;    ///< the solution, the fixed items included
 
  /// the items sorted by nonincreasing efficiency (profit / weight)
@@ -606,7 +610,7 @@ private:
  std::vector< Index > v_sorted_pos;
 
  /// the items that compute() skips (fixed, or settled by their signs)
- std::vector< bool > v_skip;
+ std::vector< char > v_skip;
 
  /// the items settled by their signs: 1 never taken, 2 always taken, 0
  /// neither

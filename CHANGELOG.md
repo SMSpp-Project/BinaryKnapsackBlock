@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Constraint up to the relative violation `Block::DefaultFeasTol`, as the core
   asks, instead of 0, i.e., the exact check
 
+- `update_instance()` of `BinaryKnapsackSolver` tells that no Modification is
+  queued by an atomic flag read with no lock, and takes the lock only when
+  there may be one, and `GreedyRelaxationBinaryKnapsackSolver` keeps the
+  items it skips and those it complements as bytes rather than as bits: a
+  move of the tree, which applies one Change per level, costs 19% fewer
+  instructions with the incremental relaxation
+
 - the makefiles give the shared library of the module by default, a DLL on
   Windows, as CMake does, and its objects with `SMSppSTATIC` [see
   `lib/makefile-shared` of SMS++]
