@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `DPBinaryKnapsackSolver` keeps its predecessors, a table of N + 1 rows of
+  up to C + 1 entries that is most of its memory, as bits rather than as
+  bytes: the memory is 8 times smaller from N = 10000 (24.3 GB to 2.8 GB with
+  N = 30000), the time 17-20% larger
+
 - with no Configuration, `BinaryKnapsackBlock::is_feasible()` checks the
   Constraint up to the relative violation `Block::DefaultFeasTol`, as the core
   asks, instead of 0, i.e., the exact check

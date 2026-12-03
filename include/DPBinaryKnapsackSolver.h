@@ -620,7 +620,9 @@ protected:
 /* data of the graph constructed by the DP algorithm- - - - - - - - - - - - */
 
  std::vector< std::vector< double > > lab;  ///< labels
- std::vector< std::vector< char > > pred;   ///< predecessors 
+ std::vector< std::vector< bool > > pred;   ///< predecessors, one bit each:
+                                            /// the table is ( N + 1 ) x C,
+                                            /// which dominates the memory
  Index start_item;                          ///< index of the starting item
 
 /* preprocessing- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
