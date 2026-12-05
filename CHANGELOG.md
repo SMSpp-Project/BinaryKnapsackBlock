@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DPBinaryKnapsackSolver` has the parameter `intBoundPrune` (default 0, the
+  full table as before): with 1 a state of the table is not expanded when
+  its label plus the Dantzig bound of the items still to be decided is
+  below the best solution found so far (the greedy one first, then those
+  that the bound itself finds), and each column costs as many operations as
+  its states; the optimal value and the solution are those of the full
+  table, and a solve restarts from the first item whatever `dblReopt` says.
+  On the Pisinger classes 1-5 of 50 to 1000 items the states expanded are
+  16 to 630 times fewer, on the subset-sum class 6 about 2 times
+
+- `DPBinaryKnapsackSolver` writes in its log, if it has one, the states
+  that each solve expands and those removed by the dominance and by the
+  bound
+
 - `intBranchBound` of `GreedyRelaxationBinaryKnapsackSolver`, by which,
   with `intIncremental` 1, it is a `BranchBounder` of SMS++ whose bounds of
   the two children of a branching on the critical item are those of
@@ -19,7 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `vstrBranchGroups` of `LagrangianDualRelaxationSolver` (`x_knapsack[0]`
   being the first item of each knapsack)
 
+- `GreedyRelaxationBinaryKnapsackSolver` bounds a node again after a
+  change of the profits, of the weights and of the capacity without solving
+  it [see `RelaxationSolver::shifted_bound()`]: its certificate is the
+  multiplier of the capacity (the efficiency of the critical item) and the
+  Lagrangian value, updated exactly at that multiplier in a time linear in
+  the changed items, or the excess of the capacity of an empty node
+
 ### Changed
+
+- `DPBinaryKnapsackSolver` keeps its predecessors, a table of N + 1 rows of
+  up to C + 1 entries that is most of its memory, as bits rather than as
+  bytes: the memory is 8 times smaller from N = 10000 (24.3 GB to 2.8 GB with
+  N = 30000), the time 17-20% larger
 
 - with no Configuration, `BinaryKnapsackBlock::is_feasible()` checks the
   Constraint up to the relative violation `Block::DefaultFeasTol`, as the core
