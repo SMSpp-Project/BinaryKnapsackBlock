@@ -20,7 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   possibly at most ceil( g u ) such paths for u unfixed items, or only once
   the others bring no new arc (a `SimpleConfiguration< std::vector< double >
   >` (f , eps , g , l)); the formulation describes the convex hull of the
-  solutions, and needs binary items and integer weights
+  solutions, and needs binary items and integer weights; 3 is the natural
+  formulation until `generate_dynamic_variables()` is first called, and 2
+  afterwards, so that a Solver of the Block sees the natural one until the
+  restricted formulation is first grown
 
 - `get_fixing_penalties()`, by one forward and one backward pass of the
   dynamic programming recursion
