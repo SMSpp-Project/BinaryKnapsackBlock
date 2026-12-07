@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tools/install_record.sh`, which checks out the sources of RECORD (its
+  `source/` directory) under `$HOME/record` by default, or brings the
+  checkout up to date, in place of the code of `INSTALL.sh` of the
+  umbrella, which calls it, with the contract of the installers of the
+  modules of SMS++ (`--prefix`, `--version`, `--jobs`, `--system`,
+  `--env-file`, exit 3 out of Linux and macOS);
+  `tools/install_record.ps1` exits with 3, since on Windows RECORD is not
+  used
+
 - `DPBinaryKnapsackSolver` has the parameter `intBoundPrune` (default 0, the
   full table as before): with 1 a state of the table is not expanded when
   its label plus the Dantzig bound of the items still to be decided is

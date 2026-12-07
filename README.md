@@ -64,6 +64,10 @@ SMS++ lists. What follows is about building it yourself.
   `combo.c` and `combo.h` are given as `-DCOMBO_ROOT=<dir>` (they are
   distributed by their authors for academic or non-commercial use only);
   without them the corresponding Solvers are not built.
+  `tools/install_record.sh` checks out the sources of RECORD under
+  `$HOME/record` or the `--prefix` given, on Linux and macOS (on Windows
+  RECORD is not used, since MSVC has neither its POSIX clocks nor its
+  128-bit integers); the installation scripts of the umbrella call it.
 
 ### Build and install with CMake
 
