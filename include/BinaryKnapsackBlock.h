@@ -45,6 +45,20 @@
 
 #include "Solution.h"
 
+#include <algorithm>
+
+#include <cstdint>
+
+#include <list>
+
+#include <set>
+
+#include <tuple>
+
+#include <unordered_map>
+
+#include <unordered_set>
+
 /*--------------------------------------------------------------------------*/
 /*------------------------------ NAMESPACE ---------------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -90,7 +104,44 @@ namespace SMSpp_di_unipi_it
  *   - f_sense = false for a minimization problem
  * 
  * The set of items is assumed not to be changed (save for changing weights and
- * profits, and for items to be fixed or unfixed). */
+ * profits, and for items to be fixed or unfixed).
+ *
+ * Besides (1)-(2), the abstract representation can be the arc-flow
+ * formulation of the dynamic programming recursion of the problem, chosen
+ * by the BlockConfig [see generate_abstract_constraints()]. Each item i
+ * being complemented if W[ i ] < 0, the weights are W'[ i ] = | W[ i ] |
+ * and the capacity is C' = \lfloor C \rfloor - \sum_{ i : W[ i ] < 0 }
+ * W[ i ]; a node ( i , s ) is the state of the recursion after the first i
+ * items with s \leq C' the weight used, and each node ( i , s ) with
+ * i < n has at most two arcs, the one setting X[ i ] = 0 and the one
+ * setting X[ i ] = 1, to ( i + 1 , s ) and ( i + 1 , s + W'[ i ] ) (which
+ * one goes where depends on the sign of W[ i ]). With \theta_a the flow on
+ * the arc a, the formulation is
+ * \f[
+ *  \sum_{ a \in \delta^+( 0 , 0 ) } \theta_a = 1 \;,\quad
+ *  \sum_{ a \in \delta^-( v ) } \theta_a =
+ *  \sum_{ a \in \delta^+( v ) } \theta_a \quad
+ *  v = ( i , s ) \,,\; 0 < i < n
+ * \f]
+ * \f[
+ *  X[ i ] = \sum_{ a \in A^1_i } \theta_a \quad i = 1, \dots, n \;,\quad
+ *  \theta \geq 0
+ * \f]
+ * where A^1_i is the set of the arcs setting X[ i ] = 1, plus (1). It needs
+ * every item to be binary and the weights to be integer, and it describes
+ * the convex hull of the solutions, so that its continuous relaxation is
+ * exact: the Block can then be the "easy" component of a decomposition
+ * method, whose master problem holds its whole formulation. Since the graph
+ * has up to ( n + 1 ) ( C' + 1 ) nodes, the formulation can also be
+ * restricted to a subset of the arcs, those of the solutions seen so far:
+ * the solutions it describes are then those of the paths in the arcs that
+ * it has, which are solutions of the problem, and generate_dynamic_variables()
+ * adds the arcs of the path of the current value of the X. This is the
+ * restricted structured master of the structured Dantzig-Wolfe
+ * decomposition (cf. A. Frangioni, B. Gendron "A Stabilized Structured
+ * Dantzig-Wolfe Decomposition Method" Mathematical Programming 140(1),
+ * 45-76, 2013). With the arc-flow formulation the weights, the capacity and
+ * the integrality of the items cannot be changed. */
 
 class BinaryKnapsackBlock : public Block {
 
@@ -283,7 +334,8 @@ class BinaryKnapsackBlock : public Block {
  /** Method that generates the abstract Variable of the Binary Knapsack. 
   *
   * There is a binary variable for each item. An std::vector< ColVariable >
-  * with exactly NItems entries is generated. */
+  * with exactly NItems entries is generated, the static group
+  * "x_knapsack". */
 
  void generate_abstract_variables( Configuration * stvv = nullptr )
   override;
@@ -292,11 +344,109 @@ class BinaryKnapsackBlock : public Block {
  /// generate the static constraint of the Binary Knapsack.
  /** Method that generates the abstract constraint of the Binary Knapsack. 
   *
-  * There is only one FRowConstraint represented as a LinearFunction whose
+  * There is always one FRowConstraint represented as a LinearFunction whose
   * coefficients are the weights of the items. The RHS of the constraint is
-  * the total capacity C of the Knapsack. */
+  * the total capacity C of the Knapsack.
+  *
+  * If \p stcc, or the f_static_constraints_Configuration of the BlockConfig
+  * when \p stcc is nullptr, is a SimpleConfiguration< int >, its value
+  * chooses the formulation:
+  *
+  * - 0 (the default) is (1)-(2);
+  *
+  * - 1 is the arc-flow formulation with all the arcs reachable from
+  *   ( 0 , 0 ), those of the items fixed only for the value they are fixed
+  *   to [see the notes of the class];
+  *
+  * - 2 is the arc-flow formulation with only the arcs of one solution, the
+  *   one with X[ i ] = 1 for the items fixed to 1 and for the unfixed items
+  *   with W[ i ] < 0, and X[ i ] = 0 for the others, which uses the least
+  *   weight; generate_dynamic_variables() adds the others;
+  *
+  * - 3 is the natural formulation (1)-(2) until generate_dynamic_variables()
+  *   is first called, which turns it into 2: the rows linking the X to the
+  *   arcs are there from the start, but relaxed and with no arc, so that a
+  *   Solver of the Block sees (1)-(2), e.g., one computing the duals of its
+  *   continuous relaxation, until the restricted arc-flow formulation is
+  *   first grown, e.g., at the first evaluation of a component of a
+  *   Lagrangian dual whose master problem uses it.
+  *
+  * With 1, 2 and 3 the X keep their type; the arc Variable are
+  * a dynamic group, "BKB_arc", and the flow conservation constraints a
+  * dynamic group, "BKB_flow", while the n constraints linking the X to the
+  * arcs are a static group. */
 
  void generate_abstract_constraints( Configuration * stcc = nullptr )
+  override;
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+ /// adds the arcs of the current solution to a restricted arc-flow
+ /** With the restricted arc-flow formulation [see
+  * generate_abstract_constraints()], or with the natural one that turns
+  * into it (3), which the first call turns into it, adds to it the arcs,
+  * and the flow conservation constraints of their nodes, that the path of
+  * the current value of the X has and the formulation has not, issuing the
+  * Modification for them. A value of the X that is not a solution of the
+  * problem (fractional, overweight or not respecting the fixings) adds
+  * nothing, and so does any other formulation.
+  *
+  * If \p dyvv, or the f_dynamic_variables_Configuration of the BlockConfig
+  * when \p dyvv is nullptr, is a SimpleConfiguration< int >, its value
+  * chooses what is added:
+  *
+  * - 0 (the default) is the path of the current solution alone;
+  *
+  * - 1 is that path and those of the solutions that differ from the
+  *   current one in the value of one unfixed item, those that are
+  *   solutions: a richer restriction, whose integer solutions are more
+  *   often compatible with the constraints linking the Block to others;
+  *
+  * - 2 is, regardless of the current value of the X, the paths of the
+  *   solutions that differ in one unfixed item from any of those whose
+  *   path is in the formulation, i.e., the same richer restriction built
+  *   once, e.g., at the end of a solution process that has grown the
+  *   formulation with 0, so that the process itself has the smaller one;
+  *
+  * - 3 is the path of the current solution, as with 0, and those of the
+  *   solutions that differ in one unfixed item from any of the paths into
+  *   which the current value of the arc Variable decomposes as a flow,
+  *   e.g., those that a master problem uses in its convex combination,
+  *   which are far fewer than all those in the formulation; the former
+  *   grows the formulation also while the arc Variable carry no flow, as
+  *   right after the natural formulation has turned into the restricted
+  *   one.
+  *
+  * If it is instead a SimpleConfiguration< double > with value f in
+  * ( 0 , 1 ], what is added, regardless of the current value of the X, is
+  * the path of an optimal solution x* for the current Objective, e.g., the
+  * Lagrangian one of a component of a Lagrangian dual, and for the
+  * fraction f of the unfixed items with the smallest penalty, the path of
+  * an optimal solution among those with that item at the value it does not
+  * have in x*; the penalty is how much worse this is than x*, both being
+  * found by a forward and a backward dynamic program on the arc-flow
+  * graph.
+  *
+  * If it is a SimpleConfiguration< std::pair< double , double > > with
+  * value ( f , eps ), f in [ 0 , 1 ] and eps >= 0, what is added is the
+  * same as with f (none of the penalty paths if f == 0) and, for each arc
+  * of the arc-flow graph whose reduced cost is at most eps, that is not in
+  * the formulation and not on a path already added, the path of the best
+  * solution through it. The reduced
+  * cost of an arc is how much worse than x* the best solution through it
+  * is, and it comes from the same two dynamic programs: these are the
+  * arcs of all the eps-optimal solutions, those that the master problem
+  * might need besides the one that the Solver happens to return.
+  *
+  * If it is a SimpleConfiguration< std::vector< double > > with value
+  * ( f , eps [, g [, l ] ] ), what is added is the same as with ( f , eps ),
+  * the arcs being taken by increasing reduced cost, except that with
+  * g > 0 at most ceil( g * u ) paths through them are added, u being the
+  * number of unfixed items, and with l != 0 they are only added once the
+  * other paths bring no arc that is not in the formulation already, i.e.,
+  * once the formulation has the paths of the optimal solutions and of
+  * least penalty, as near the end of the solution of a Lagrangian dual. */
+
+ void generate_dynamic_variables( Configuration * dyvv = nullptr )
   override;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -392,6 +542,23 @@ class BinaryKnapsackBlock : public Block {
 
   return( f_cond_lower );
   }
+
+/*--------------------------------------------------------------------------*/
+ /// the penalties of fixing each free binary item, by dynamic programming
+ /** Implements Block::get_fixing_penalties() by one forward and one
+  * backward dynamic programming over the free items, with the current
+  * profits (which a LagBFunction keeps at the Lagrangian costs) and the
+  * current fixings, those of fix_x() as well as those of the ColVariable:
+  * an item of negative weight is complemented, as one fixed is taken out of
+  * the capacity. It returns false, leaving \p pen untouched, if the
+  * Variable have not been generated, if some item is continuous, if the
+  * weights and the capacity of the free items are not integer, or if the
+  * table, of the number of free items times the capacity, has more than
+  * 10^8 entries. */
+
+ bool get_fixing_penalties(
+  std::vector< std::tuple< ColVariable * , double , double > > & pen )
+  override;
 
 /*--------------------------------------------------------------------------*/
  /// get the number of items
@@ -1055,6 +1222,31 @@ class BinaryKnapsackBlock : public Block {
  FRowConstraint f_cnst;          ///< the static constraint 
  FRealObjective f_obj;           ///< the (linear) objective function
 
+ int f_form = 0;     ///< the formulation [see generate_abstract_constraints()]
+
+ /// the integer weights W' of the arc-flow formulation
+ std::vector< long > v_af_w;
+ long f_af_cap = 0;  ///< the capacity C' of the arc-flow formulation
+
+ std::list< ColVariable > l_af_arc;      ///< the arc Variable
+ std::list< FRowConstraint > l_af_flow;  ///< the flow conservation rows
+ std::vector< FRowConstraint > v_af_link;  ///< the rows X[ i ] = flow
+
+ /// the node ( i , s ) of the arc-flow graph, as i * ( C' + 1 ) + s
+ using af_node = std::uint64_t;
+
+ /// the flow conservation row of each node in the formulation
+ std::unordered_map< af_node , FRowConstraint * > m_af_flow;
+
+ /// the arcs in the formulation, as 2 * tail + the value given to X[ i ]
+ std::unordered_set< af_node > s_af_arc;
+
+ /// the arc Variable of each arc in the formulation
+ std::unordered_map< af_node , ColVariable * > m_af_var;
+
+ /// the solutions whose paths have been added to the formulation
+ std::set< std::vector< bool > > s_af_sol;
+
 /*--------------------------------------------------------------------------*/
 /*--------------------- PRIVATE PART OF THE CLASS --------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -1070,6 +1262,32 @@ class BinaryKnapsackBlock : public Block {
  void guts_of_add_Modification( c_p_Mod mod , ChnlName chnl );
 
  void compute_conditional_bounds( void );
+
+ void af_generate( void );
+
+ std::vector< af_node > af_all_arcs( void ) const;
+
+ void af_add_source( ModParam issueMod );
+
+ void af_start( ModParam issueMod );
+
+ std::vector< std::vector< bool > > af_penalty_paths( double frac ,
+                                                      double eps = -1 ,
+                                                      double cap = 0 ,
+                                                      bool late = false )
+  const;
+
+ std::vector< std::vector< bool > > af_flow_paths( void ) const;
+
+ bool af_path( const std::vector< bool > & x ,
+               std::vector< af_node > & path ) const;
+
+ bool af_add_paths( const std::vector< std::vector< bool > > & paths ,
+                    ModParam issueMod );
+
+ void af_add_arcs( const std::vector< af_node > & arcs , ModParam issueMod );
+
+ void af_no_change( const char * method ) const;
 
  int p2i_x( const Variable * var ) const {
   return( std::distance( v_x.data() ,

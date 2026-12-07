@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- the arc-flow formulation of the dynamic programming recursion, chosen by
+  the `f_static_constraints_Configuration` of the BlockConfig: 1 the whole
+  graph, 2 its restriction to the arcs of the solutions met so far, which
+  `generate_dynamic_variables()` grows with the arcs of the solution
+  written in the Block and, according to the Configuration it is given,
+  with the paths of the unfixed items of smallest penalty (a
+  `SimpleConfiguration< double >` f), plus the arcs of reduced cost at most
+  eps (a `SimpleConfiguration< std::pair< double , double > >` (f , eps)),
+  possibly at most ceil( g u ) such paths for u unfixed items, or only once
+  the others bring no new arc (a `SimpleConfiguration< std::vector< double >
+  >` (f , eps , g , l)); the formulation describes the convex hull of the
+  solutions, and needs binary items and integer weights
+
+- `get_fixing_penalties()`, by one forward and one backward pass of the
+  dynamic programming recursion
+
 - `tools/install_record.sh`, which checks out the sources of RECORD (its
   `source/` directory) under `$HOME/record` by default, or brings the
   checkout up to date, in place of the code of `INSTALL.sh` of the

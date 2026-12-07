@@ -393,7 +393,18 @@ void BinaryKnapsackBlock::generate_abstract_constraints(Configuration * stcc)
  
  add_static_constraint( f_cnst );
 
-  AR |= HasCns;
+ if( ( ! stcc ) && f_BlockConfig )
+  stcc = f_BlockConfig->f_static_constraints_Configuration;
+ f_form = 0;
+ if( auto sci = dynamic_cast< SimpleConfiguration< int > * >( stcc ) )
+  f_form = sci->f_value;
+ if( ( f_form < 0 ) || ( f_form > 3 ) )
+  throw( std::invalid_argument( "BinaryKnapsackBlock::generate_abstract_"
+                                "constraints: invalid formulation" ) );
+ if( f_form )
+  af_generate();
+
+ AR |= HasCns;
 
  } // end( BinaryKnapsackBlock::generate_abstract_constraints )
 
@@ -421,6 +432,103 @@ void BinaryKnapsackBlock::generate_objective( Configuration * objc )
  AR |= HasObj;
 
  } // end( BinaryKnapsackBlock::generate_objective )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::generate_dynamic_variables( Configuration * dyvv )
+{
+ if( ( f_form < 2 ) || ( ! ( AR & HasCns ) ) )
+  return;
+
+ if( f_form == 3 ) {  // the restricted arc-flow formulation starts now
+  for( auto & c : v_af_link )
+   c.relax( false , eNoBlck );
+  af_start( eNoBlck );
+  f_form = 2;
+  }
+
+ if( ( ! dyvv ) && f_BlockConfig )
+  dyvv = f_BlockConfig->f_dynamic_variables_Configuration;
+
+ // the solutions of least penalty that differ from the best one in an item
+ if( auto scd = dynamic_cast< SimpleConfiguration< double > * >( dyvv ) ) {
+  if( ( scd->f_value <= 0 ) || ( scd->f_value > 1 ) )
+   throw( std::invalid_argument( "BinaryKnapsackBlock::generate_dynamic_"
+                                 "variables: invalid fraction" ) );
+  af_add_paths( af_penalty_paths( scd->f_value ) , eNoBlck );
+  return;
+  }
+
+ // those and the best paths through the arcs of reduced cost <= eps
+ if( auto scp = dynamic_cast<
+      SimpleConfiguration< std::pair< double , double > > * >( dyvv ) ) {
+  const auto [ frac , eps ] = scp->f_value;
+  if( ( frac < 0 ) || ( frac > 1 ) || ( eps < 0 ) )
+   throw( std::invalid_argument( "BinaryKnapsackBlock::generate_dynamic_"
+                                 "variables: invalid fraction or eps" ) );
+  af_add_paths( af_penalty_paths( frac , eps ) , eNoBlck );
+  return;
+  }
+
+ // the same, with at most a fraction of eps paths, or only once the
+ // penalty paths bring no new arc
+ if( auto scv = dynamic_cast<
+      SimpleConfiguration< std::vector< double > > * >( dyvv ) ) {
+  const auto & v = scv->f_value;
+  if( ( v.size() < 2 ) || ( v.size() > 4 ) || ( v[ 0 ] < 0 ) ||
+      ( v[ 0 ] > 1 ) || ( v[ 1 ] < 0 ) )
+   throw( std::invalid_argument( "BinaryKnapsackBlock::generate_dynamic_"
+                                 "variables: invalid fraction or eps" ) );
+  af_add_paths( af_penalty_paths( v[ 0 ] , v[ 1 ] ,
+                                  v.size() > 2 ? v[ 2 ] : 0 ,
+                                  ( v.size() > 3 ) && ( v[ 3 ] != 0 ) ) ,
+                eNoBlck );
+  return;
+  }
+
+ int nbr = 0;
+ if( auto sci = dynamic_cast< SimpleConfiguration< int > * >( dyvv ) )
+  nbr = sci->f_value;
+ if( ( nbr < 0 ) || ( nbr > 3 ) )
+  throw( std::invalid_argument( "BinaryKnapsackBlock::generate_dynamic_"
+                                "variables: invalid Configuration" ) );
+
+ // the solutions whose neighbours are added, and the paths added as they are
+ std::vector< std::vector< bool > > sols;
+ std::vector< std::vector< bool > > paths;
+ if( nbr == 2 )
+  sols.assign( s_af_sol.begin() , s_af_sol.end() );
+ else {
+  if( nbr == 3 )  // those into which the flow decomposes
+   paths = sols = af_flow_paths();
+  std::vector< bool > x( get_NItems() );
+  bool sol = true;
+  for( Index i = 0 ; i < get_NItems() ; ++i ) {
+   const double v = v_x[ i ].get_value();
+   if( std::abs( v - std::round( v ) ) > 1e-6 ) {
+    sol = false;  // not a solution, hence no path
+    break;
+    }
+   x[ i ] = ( v > 0.5 );
+   }
+  if( sol ) {
+   paths.push_back( x );
+   if( nbr == 1 )
+    sols.push_back( std::move( x ) );
+   }
+  }
+
+ for( const auto & x : sols )  // the solutions that differ in one item
+  for( Index i = 0 ; i < get_NItems() ; ++i )
+   if( ! v_fxd[ i ] ) {
+    paths.push_back( x );
+    paths.back()[ i ] = ! x[ i ];
+    }
+
+ if( ! paths.empty() )
+  af_add_paths( paths , eNoBlck );
+
+ }  // end( BinaryKnapsackBlock::generate_dynamic_variables )
 
 /*--------------------------------------------------------------------------*/
 /*--------------------- Methods for checking the Block ---------------------*/
@@ -696,7 +804,98 @@ void BinaryKnapsackBlock::set_x( c_dblVec_it xSol , c_Subset & nms )
 
 /*--------------------------------------------------------------------------*/
 
- bool BinaryKnapsackBlock::is_fixed( Index i ) const { 
+ bool BinaryKnapsackBlock::get_fixing_penalties(
+	 std::vector< std::tuple< ColVariable * , double , double > > & pen )
+{
+ if( ( ! ( AR & HasVar ) ) || countCont )
+  return( false );
+
+ const Index n = v_P.size();
+ const auto integer = []( double v ) {
+  return( std::abs( v - std::round( v ) ) <= 1e-9 * std::max( 1.0 ,
+							   std::abs( v ) ) );
+  };
+
+ // the free items, each as a maximization item of nonnegative weight: one
+ // of negative weight is complemented (y = 1 - x), and the fixed ones go in
+ // the capacity
+ const double sgn = f_sense ? 1 : -1;  // the profits of a maximization
+ double cap = f_C;
+ std::vector< Index > item;
+ std::vector< long > w;
+ std::vector< double > p;
+ std::vector< char > cmp;
+ for( Index i = 0 ; i < n ; ++i ) {
+  int fx = v_fxd[ i ];  // 0 free, 1 at 0, 2 at 1
+  if( ( ! fx ) && v_x[ i ].is_fixed() )
+   fx = v_x[ i ].get_value() > 0.5 ? 2 : 1;
+  if( fx ) {
+   if( fx == 2 )
+    cap -= v_W[ i ];
+   continue;
+   }
+  if( ! integer( v_W[ i ] ) )
+   return( false );
+  const bool neg = v_W[ i ] < 0;
+  if( neg )
+   cap -= v_W[ i ];  // the item at 1 to start with
+  item.push_back( i );
+  w.push_back( std::lround( std::abs( v_W[ i ] ) ) );
+  p.push_back( neg ? - sgn * v_P[ i ] : sgn * v_P[ i ] );
+  cmp.push_back( neg );
+  }
+
+ if( ( ! integer( cap ) ) || ( cap < 0 ) )
+  return( false );
+ const long C = std::lround( cap );
+ const Index m = item.size();
+ if( double( m + 1 ) * double( C + 1 ) > 1e8 )
+  return( false );
+
+ // F[ t ][ c ]: the best profit of the first t items within c, B[ t ][ c ]
+ // that of the items from t on
+ std::vector< std::vector< double > > F( m + 1 ,
+					   std::vector< double >( C + 1 , 0 ) );
+ auto B = F;
+ for( Index t = 0 ; t < m ; ++t ) {
+  F[ t + 1 ] = F[ t ];
+  for( long c = w[ t ] ; c <= C ; ++c )
+   F[ t + 1 ][ c ] = std::max( F[ t ][ c ] , F[ t ][ c - w[ t ] ] + p[ t ] );
+  }
+ for( Index t = m ; t-- > 0 ; ) {
+  B[ t ] = B[ t + 1 ];
+  for( long c = w[ t ] ; c <= C ; ++c )
+   B[ t ][ c ] = std::max( B[ t + 1 ][ c ] ,
+			   B[ t + 1 ][ c - w[ t ] ] + p[ t ] );
+  }
+ const double opt = F[ m ][ C ];
+
+ // the best with item t out and with item t in, by the two halves
+ const auto best = [ & ]( Index t , long R ) {
+  double v = - Inf< double >();
+  for( long c = 0 ; c <= R ; ++c )
+   v = std::max( v , F[ t ][ c ] + B[ t + 1 ][ R - c ] );
+  return( v );
+  };
+
+ pen.reserve( pen.size() + m );
+ for( Index t = 0 ; t < m ; ++t ) {
+  const double out = opt - best( t , C );
+  const double in = w[ t ] <= C ? opt - ( p[ t ] + best( t , C - w[ t ] ) )
+                                : Inf< double >();
+  // an item complemented is at 1 when y is out
+  const double p0 = cmp[ t ] ? in : out;
+  const double p1 = cmp[ t ] ? out : in;
+  pen.emplace_back( & v_x[ item[ t ] ] , std::max( 0.0 , p0 ) ,
+		    std::max( 0.0 , p1 ) );
+  }
+ return( true );
+
+ }  // end( BinaryKnapsackBlock::get_fixing_penalties )
+
+/*--------------------------------------------------------------------------*/
+
+bool BinaryKnapsackBlock::is_fixed( Index i ) const { 
   
   if( i >= v_fxd.size() )
     throw( std::invalid_argument( "BinaryKnapsackBlock::is_fixed: "
@@ -1101,6 +1300,8 @@ void BinaryKnapsackBlock::unfix_x( Subset && nms , bool ordered ,
 void BinaryKnapsackBlock::chg_weight( double NWeight , Index item , 
                                       ModParam issueMod , ModParam issueAMod )
 {
+ af_no_change( "chg_weight" );
+
  if( item >= get_NItems() )
   throw( std::invalid_argument( "BinaryKnapsackBlock::chg_weight: "
                                 "invalid item" ) );
@@ -1139,6 +1340,8 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight ,
                                        ModParam issueMod , 
                                        ModParam issueAMod )
 {
+ af_no_change( "chg_weights" );
+
  rng.second = std::min( rng.second , get_NItems() );
  if( rng.second <= rng.first )  // nothing to change
   return;
@@ -1190,6 +1393,8 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight,
                                        ModParam issueMod ,
                                        ModParam issueAMod )
 {
+ af_no_change( "chg_weights" );
+
  if( nms.empty() )  // nothing to change
   return;
 
@@ -1379,6 +1584,8 @@ void BinaryKnapsackBlock::chg_integrality( bool NIntegrality , Index item ,
                                            ModParam issueMod ,
                                            ModParam issueAMod )
 {
+ af_no_change( "chg_integrality" );
+
  if( item >= get_NItems() )
   throw( std::invalid_argument(
        "BinaryKnapsackBlock::chg_integrality: invalid item" ) );
@@ -1427,6 +1634,8 @@ void BinaryKnapsackBlock::chg_integrality( c_boolVec_it NIntegrality ,
                                            Range rng , ModParam issueMod ,
                                                        ModParam issueAMod )
 {
+ af_no_change( "chg_integrality" );
+
  rng.second = std::min( rng.second , get_NItems() );
 
  if( rng.second <= rng.first )  // nothing to change
@@ -1480,6 +1689,8 @@ void BinaryKnapsackBlock::chg_integrality( c_boolVec_it NIntegrality,
                                            ModParam issueMod ,
                                            ModParam issueAMod )
 {
+ af_no_change( "chg_integrality" );
+
  if( nms.empty() )  // nothing to change
   return;            
 
@@ -1530,6 +1741,8 @@ void BinaryKnapsackBlock::chg_integrality( c_boolVec_it NIntegrality,
 void BinaryKnapsackBlock::chg_capacity( double NC , ModParam issueMod ,
                       ModParam issueAMod )
 {
+ af_no_change( "chg_capacity" );
+
  if( f_C == NC )  // nothing to do
   return;
 
@@ -1595,6 +1808,24 @@ void BinaryKnapsackBlock::guts_of_destructor( void )
 {
  f_cnst.clear();  // clear the constraint
  f_obj.clear();   // clear the objective function
+
+ // the arc-flow formulation, its rows before the Variable they have
+ for( auto & c : v_af_link )
+  c.clear();
+ for( auto & c : l_af_flow )
+  c.clear();
+ v_af_link.clear();
+ l_af_flow.clear();
+ l_af_arc.clear();
+ m_af_flow.clear();
+ s_af_arc.clear();
+ m_af_var.clear();
+ s_af_sol.clear();
+ v_af_w.clear();
+ f_form = 0;
+ reset_dynamic_constraints();
+ reset_dynamic_variables();
+
  v_x.clear();     // clear all variables
 
  // reset conditional bounds
@@ -1607,6 +1838,530 @@ void BinaryKnapsackBlock::guts_of_destructor( void )
  reset_objective();
 
  AR = 0;
+ }
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::af_generate( void )
+{
+ const Index n = get_NItems();
+ if( countCont )
+  throw( std::invalid_argument( "BinaryKnapsackBlock::generate_abstract_"
+                                "constraints: the arc-flow formulation "
+                                "needs every item to be binary" ) );
+
+ // the integer weights of the complemented items, and their capacity
+ v_af_w.resize( n );
+ f_af_cap = long( std::floor( f_C ) );
+ for( Index i = 0 ; i < n ; ++i ) {
+  const double w = std::round( v_W[ i ] );
+  if( std::abs( w - v_W[ i ] ) > 1e-9 * std::max( 1.0 , std::abs( w ) ) )
+   throw( std::invalid_argument( "BinaryKnapsackBlock::generate_abstract_"
+                                 "constraints: the arc-flow formulation "
+                                 "needs integer weights" ) );
+  v_af_w[ i ] = long( std::abs( w ) );
+  if( w < 0 )
+   f_af_cap += v_af_w[ i ];
+  }
+
+ // the rows X[ i ] - ( the flow on the arcs setting X[ i ] = 1 ) = 0: their
+ // LinearFunction are made by af_add_arcs() with all the arcs they have,
+ // since a ColVariable is active in a FRowConstraint only if it is in its
+ // LinearFunction when this is set, or if a Modification adds it
+ v_af_link.resize( n );
+ for( auto & c : v_af_link )
+  c.set_both( 0 , eNoMod );
+
+ add_dynamic_variable( l_af_arc , "BKB_arc" );
+ add_dynamic_constraint( l_af_flow , "BKB_flow" );
+
+ if( f_form == 1 ) {
+  af_add_source( eNoMod );
+  af_add_arcs( af_all_arcs() , eNoMod );
+  }
+ else
+  if( f_form == 2 )
+   af_start( eNoMod );
+
+ // the rows that no arc has reached; with 3, all of them, and those
+ // linking the X to the arcs are relaxed until the formulation starts
+ if( ( ! l_af_flow.empty() ) && ( ! l_af_flow.front().get_function() ) )
+  l_af_flow.front().set_function( new LinearFunction() , eNoMod );
+ for( Index i = 0 ; i < n ; ++i )
+  if( ! v_af_link[ i ].get_function() )
+   v_af_link[ i ].set_function( new LinearFunction(
+                   LinearFunction::v_coeff_pair{ { & v_x[ i ] , 1 } } , 0 ) ,
+                                eNoMod );
+ if( f_form == 3 )
+  for( auto & c : v_af_link )
+   c.relax( true , eNoMod );
+
+ add_static_constraint( v_af_link , "BKB_link" );
+
+ }  // end( BinaryKnapsackBlock::af_generate )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::af_add_source( ModParam issueMod )
+{
+ // the row of the source ( 0 , 0 ), sending the unit of flow: without
+ // Modification its LinearFunction is made by af_add_arcs() with all the
+ // arcs out of it [see af_generate()], with them it is an empty one that
+ // the Modification adding the arcs then reach
+ std::list< FRowConstraint > src( 1 );
+ src.front().set_both( 1 , eNoMod );
+ if( issueMod != eNoMod )
+  src.front().set_function( new LinearFunction() , eNoMod );
+ m_af_flow[ 0 ] = & src.front();
+ add_dynamic_constraints( l_af_flow , src , issueMod );
+
+ }  // end( BinaryKnapsackBlock::af_add_source )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::af_start( ModParam issueMod )
+{
+ const Index n = get_NItems();
+ af_add_source( issueMod );
+
+ // the solution using the least weight
+ std::vector< bool > x( n );
+ for( Index i = 0 ; i < n ; ++i )
+  x[ i ] = ( v_fxd[ i ] == 2 ) || ( ( ! v_fxd[ i ] ) && ( v_W[ i ] < 0 ) );
+ // and the one with only the items fixed to 1, the empty one if none is,
+ // when it fits: a solution that the constraints linking the Block to
+ // others (e.g., "at most one of these") allow more often than the former
+ std::vector< bool > x0( n );
+ double w0 = 0;
+ for( Index i = 0 ; i < n ; ++i )
+  if( ( x0[ i ] = ( v_fxd[ i ] == 2 ) ) )
+   w0 += v_W[ i ];
+ if( ( x0 != x ) && ( w0 <= f_C ) )
+  af_add_paths( { x , x0 } , issueMod );
+ else
+  af_add_paths( { x } , issueMod );
+
+ }  // end( BinaryKnapsackBlock::af_start )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< BinaryKnapsackBlock::af_node >
+BinaryKnapsackBlock::af_all_arcs( void ) const
+{
+ const Index n = get_NItems();
+
+ // all the arcs reachable from ( 0 , 0 ), layer by layer
+ std::vector< af_node > arcs;
+ if( f_af_cap < 0 )
+  return( arcs );
+ const af_node w = af_node( f_af_cap ) + 1;
+ std::vector< bool > reach( w , false );
+ reach[ 0 ] = true;
+ for( Index i = 0 ; i < n ; ++i ) {
+  std::vector< bool > next( reach.size() , false );
+  for( af_node st = 0 ; st < reach.size() ; ++st ) {
+   if( ! reach[ st ] )
+    continue;
+   for( int val = 0 ; val < 2 ; ++val ) {
+    if( ( v_fxd[ i ] == 1 && val ) || ( v_fxd[ i ] == 2 && ( ! val ) ) )
+     continue;
+    const long c = ( v_W[ i ] >= 0 ) == bool( val ) ? v_af_w[ i ] : 0;
+    if( long( st ) + c > f_af_cap )
+     continue;
+    next[ st + c ] = true;
+    arcs.push_back( 2 * ( i * w + st ) + val );
+    }
+   }
+  reach = std::move( next );
+  }
+
+ return( arcs );
+
+ }  // end( BinaryKnapsackBlock::af_all_arcs )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< bool > >
+BinaryKnapsackBlock::af_penalty_paths( double frac , double eps ,
+                                       double cap , bool late ) const
+{
+ std::vector< std::vector< bool > > paths;
+ const Index n = get_NItems();
+ if( f_af_cap < 0 )
+  return( paths );
+ const Index w = Index( f_af_cap ) + 1;
+ const double s = f_sense ? 1 : -1;  // the best is the largest s * value
+ const double ninf = - Inf< double >();
+ const auto lf = static_cast< const LinearFunction * >( f_obj.get_function() );
+
+ // the profit of X[ i ] = val, and the weight it takes in the arc-flow graph
+ std::vector< double > p( n );
+ for( Index i = 0 ; i < n ; ++i )
+  p[ i ] = s * lf->get_coefficient( i );
+ auto cost = [ & ]( Index i , int val ) -> Index {
+  return( ( v_W[ i ] >= 0 ) == bool( val ) ? Index( v_af_w[ i ] ) : 0 );
+  };
+ auto allowed = [ & ]( Index i , int val ) {
+  return( ! ( ( v_fxd[ i ] == 1 && val ) || ( v_fxd[ i ] == 2 && ! val ) ) );
+  };
+ auto same = [ ]( double a , double b ) {
+  return( std::abs( a - b ) <= 1e-9 * std::max( 1.0 , std::abs( a ) ) );
+  };
+
+ // F[ i ][ st ] the best from the source to the node ( i , st ), B[ i ][ st ]
+ // the best from it to a sink
+ std::vector< std::vector< double > > F( n + 1 ,
+                                         std::vector< double >( w , ninf ) );
+ std::vector< std::vector< double > > B( n + 1 ,
+                                         std::vector< double >( w , ninf ) );
+ F[ 0 ][ 0 ] = 0;
+ for( Index i = 0 ; i < n ; ++i )
+  for( Index st = 0 ; st < w ; ++st )
+   if( F[ i ][ st ] > ninf )
+    for( int val = 0 ; val < 2 ; ++val )
+     if( allowed( i , val ) && ( st + cost( i , val ) < w ) ) {
+      auto & f = F[ i + 1 ][ st + cost( i , val ) ];
+      f = std::max( f , F[ i ][ st ] + p[ i ] * val );
+      }
+ std::fill( B[ n ].begin() , B[ n ].end() , 0 );
+ for( Index i = n ; i-- > 0 ; )
+  for( Index st = 0 ; st < w ; ++st )
+   for( int val = 0 ; val < 2 ; ++val )
+    if( allowed( i , val ) && ( st + cost( i , val ) < w ) &&
+        ( B[ i + 1 ][ st + cost( i , val ) ] > ninf ) )
+     B[ i ][ st ] = std::max( B[ i ][ st ] ,
+                              p[ i ] * val + B[ i + 1 ][ st + cost( i , val ) ] );
+ const double best = B[ 0 ][ 0 ];
+ if( best == ninf )
+  return( paths );
+
+ // the solution through the node ( i , st ) with X[ i ] = val, back to the
+ // source along F and on to a sink along B
+ auto solution = [ & ]( Index i , Index st , int val ) {
+  std::vector< bool > x( n );
+  x[ i ] = val;
+  for( Index k = i , t = st ; k-- > 0 ; )
+   for( int v = 0 ; v < 2 ; ++v ) {
+    const Index c = cost( k , v );
+    if( allowed( k , v ) && ( t >= c ) && ( F[ k ][ t - c ] > ninf ) &&
+        same( F[ k ][ t - c ] + p[ k ] * v , F[ k + 1 ][ t ] ) ) {
+     x[ k ] = v;
+     t -= c;
+     break;
+     }
+    }
+  for( Index k = i + 1 , t = st + cost( i , val ) ; k < n ; ++k )
+   for( int v = 0 ; v < 2 ; ++v ) {
+    const Index c = cost( k , v );
+    if( allowed( k , v ) && ( t + c < w ) && ( B[ k + 1 ][ t + c ] > ninf ) &&
+        same( p[ k ] * v + B[ k + 1 ][ t + c ] , B[ k ][ t ] ) ) {
+     x[ k ] = v;
+     t += c;
+     break;
+     }
+    }
+  return( x );
+  };
+
+ // the best solution, and for each unfixed item the best one with it at
+ // the value it does not have there, whose penalty is how much worse it is
+ std::vector< bool > xb = solution( 0 , 0 , 0 );
+ for( int v = 0 ; v < 2 ; ++v )
+  if( allowed( 0 , v ) && ( cost( 0 , v ) < w ) &&
+      ( B[ 1 ][ cost( 0 , v ) ] > ninf ) &&
+      same( p[ 0 ] * v + B[ 1 ][ cost( 0 , v ) ] , best ) ) {
+   xb = solution( 0 , 0 , v );
+   break;
+   }
+ paths.push_back( xb );
+
+ std::vector< std::tuple< double , Index , Index > > pen;
+ Index unfixed = 0;
+ for( Index i = 0 ; i < n ; ++i ) {
+  if( v_fxd[ i ] )
+   continue;
+  ++unfixed;
+  const int val = ! xb[ i ];
+  double bv = ninf;
+  Index bst = 0;
+  for( Index st = 0 ; st + cost( i , val ) < w ; ++st )
+   if( ( F[ i ][ st ] > ninf ) && ( B[ i + 1 ][ st + cost( i , val ) ] > ninf ) )
+    if( const double v = F[ i ][ st ] + p[ i ] * val +
+                         B[ i + 1 ][ st + cost( i , val ) ] ; v > bv ) {
+     bv = v;
+     bst = st;
+     }
+  if( bv > ninf )
+   pen.emplace_back( best - bv , i , bst );
+  }
+
+ std::sort( pen.begin() , pen.end() );
+ const Index k = std::min( Index( pen.size() ) ,
+                           Index( std::ceil( frac * unfixed ) ) );
+ for( Index h = 0 ; h < k ; ++h ) {
+  const auto [ q , i , st ] = pen[ h ];
+  paths.push_back( solution( i , st , ! xb[ i ] ) );
+  }
+
+ if( eps < 0 )
+  return( paths );
+
+ // the arcs, as 2 * ( i * w + st ) + val, on the paths added so far
+ std::unordered_set< af_node > on_path;
+ bool fresh = false;  // whether one of them is not in the formulation
+ auto mark = [ & ]( const std::vector< bool > & x ) {
+  for( Index k = 0 , t = 0 ; k < n ; t += cost( k , x[ k ] ) , ++k ) {
+   const af_node a = 2 * ( af_node( k ) * w + t ) + x[ k ];
+   on_path.insert( a );
+   fresh = fresh || ( ! s_af_arc.count( a ) );
+   }
+  };
+ for( const auto & x : paths )
+  mark( x );
+
+ if( late && fresh )
+  return( paths );
+
+ // the arcs of reduced cost <= eps that are neither in the formulation nor
+ // on one of those paths, by increasing reduced cost
+ std::vector< std::tuple< double , Index , Index , int > > arcs;
+ for( Index i = 0 ; i < n ; ++i )
+  for( Index st = 0 ; st < w ; ++st ) {
+   if( F[ i ][ st ] == ninf )
+    continue;
+   for( int val = 0 ; val < 2 ; ++val ) {
+    if( ( ! allowed( i , val ) ) || ( st + cost( i , val ) >= w ) ||
+        ( B[ i + 1 ][ st + cost( i , val ) ] == ninf ) )
+     continue;
+    const double rc = best - ( F[ i ][ st ] + p[ i ] * val +
+                               B[ i + 1 ][ st + cost( i , val ) ] );
+    if( rc > eps )
+     continue;
+    const af_node a = 2 * ( af_node( i ) * w + st ) + val;
+    if( ! s_af_arc.count( a ) )
+     arcs.emplace_back( rc , i , st , val );
+    }
+   }
+ std::sort( arcs.begin() , arcs.end() );
+
+ // the best path through each of them not on a path added before, at
+ // most ceil( cap * unfixed ) of them if cap > 0
+ const std::size_t most = cap > 0 ?
+  std::size_t( std::ceil( cap * unfixed ) ) : arcs.size();
+ std::size_t added = 0;
+ for( const auto & [ rc , i , st , val ] : arcs ) {
+  if( added >= most )
+   break;
+  if( on_path.count( 2 * ( af_node( i ) * w + st ) + val ) )
+   continue;
+  paths.push_back( solution( i , st , val ) );
+  mark( paths.back() );
+  ++added;
+  }
+
+ return( paths );
+
+ }  // end( BinaryKnapsackBlock::af_penalty_paths )
+
+/*--------------------------------------------------------------------------*/
+
+std::vector< std::vector< bool > >
+BinaryKnapsackBlock::af_flow_paths( void ) const
+{
+ // the paths into which the current value of the arc Variable decomposes,
+ // each taking the largest flow at every node and as much flow as the
+ // least of its arcs, which this leaves empty
+ std::vector< std::vector< bool > > paths;
+ const Index n = get_NItems();
+ if( f_af_cap < 0 )
+  return( paths );
+ const af_node w = af_node( f_af_cap ) + 1;
+ constexpr double eps = 1e-6;
+
+ std::unordered_map< af_node , double > res;
+ for( const auto & [ k , v ] : m_af_var )
+  if( v->get_value() > eps )
+   res[ k ] = v->get_value();
+
+ std::vector< af_node > path( n );
+ for( ; ; ) {
+  std::vector< bool > x( n );
+  double flow = Inf< double >();
+  af_node st = 0;
+  for( Index i = 0 ; i < n ; ++i ) {
+   auto best = res.end();
+   for( int val = 0 ; val < 2 ; ++val ) {
+    const auto it = res.find( 2 * ( i * w + st ) + val );
+    if( ( it != res.end() ) && ( it->second > eps ) &&
+	( ( best == res.end() ) || ( it->second > best->second ) ) )
+     best = it;
+    }
+   if( best == res.end() )
+    return( paths );  // no flow left (but for the tolerance)
+   path[ i ] = best->first;
+   flow = std::min( flow , best->second );
+   x[ i ] = best->first & 1;
+   if( ( v_W[ i ] >= 0 ) == x[ i ] )
+    st += v_af_w[ i ];
+   }
+  for( auto k : path )
+   res[ k ] -= flow;
+  paths.push_back( std::move( x ) );
+  }
+
+ }  // end( BinaryKnapsackBlock::af_flow_paths )
+
+/*--------------------------------------------------------------------------*/
+
+bool BinaryKnapsackBlock::af_path( const std::vector< bool > & x ,
+                                   std::vector< af_node > & path ) const
+{
+ // the arcs of the path of x, each as 2 * its tail + the value of X[ i ],
+ // as long as x respects the fixings and fits
+ path.clear();
+ if( f_af_cap < 0 )
+  return( false );
+ const af_node w = af_node( f_af_cap ) + 1;
+ long st = 0;
+ for( Index i = 0 ; i < get_NItems() ; ++i ) {
+  const int val = x[ i ];
+  if( ( v_fxd[ i ] == 1 && val ) || ( v_fxd[ i ] == 2 && ( ! val ) ) )
+   return( false );
+  path.push_back( 2 * ( i * w + af_node( st ) ) + val );
+  st += ( v_W[ i ] >= 0 ) == bool( val ) ? v_af_w[ i ] : 0;
+  if( st > f_af_cap )
+   return( false );
+  }
+ return( true );
+
+ }  // end( BinaryKnapsackBlock::af_path )
+
+/*--------------------------------------------------------------------------*/
+
+bool BinaryKnapsackBlock::af_add_paths(
+                         const std::vector< std::vector< bool > > & paths ,
+                         ModParam issueMod )
+{
+ // the paths of the solutions, those that are not being skipped
+ std::vector< af_node > arcs;
+ std::vector< af_node > path;
+ bool all = true;
+ for( const auto & x : paths )
+  if( af_path( x , path ) ) {
+   arcs.insert( arcs.end() , path.begin() , path.end() );
+   s_af_sol.insert( x );
+   }
+  else
+   all = false;
+
+ std::sort( arcs.begin() , arcs.end() );
+ arcs.erase( std::unique( arcs.begin() , arcs.end() ) , arcs.end() );
+ af_add_arcs( arcs , issueMod );
+ return( all );
+
+ }  // end( BinaryKnapsackBlock::af_add_paths )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::af_add_arcs( const std::vector< af_node > & arcs ,
+                                       ModParam issueMod )
+{
+ // arcs are sorted, hence by layer, so the tail of each is either in the
+ // formulation or the head of an arc before it
+ const Index n = get_NItems();
+ const af_node w = af_node( f_af_cap ) + 1;
+
+ // the rows are visited in the order they are first met, not in that of
+ // their addresses, so that the Modification are the same in every run
+ std::list< ColVariable > newarcs;
+ std::unordered_map< FRowConstraint * , LinearFunction::v_coeff_pair > add;
+ std::vector< FRowConstraint * > addorder;
+ std::unordered_map< af_node , LinearFunction::v_coeff_pair > newrows;
+ std::vector< af_node > neworder;
+
+ auto addto = [ & ]( FRowConstraint * row , ColVariable * a , double c ) {
+  auto [ it , fresh ] = add.try_emplace( row );
+  if( fresh )
+   addorder.push_back( row );
+  it->second.emplace_back( a , c );
+  };
+
+ // the coefficient c of arc a in the flow row of node v
+ auto put = [ & ]( af_node v , ColVariable * a , double c ) {
+  if( auto it = m_af_flow.find( v ) ; it != m_af_flow.end() )
+   addto( it->second , a , c );
+  else {
+   auto [ nit , fresh ] = newrows.try_emplace( v );
+   if( fresh )
+    neworder.push_back( v );
+   nit->second.emplace_back( a , c );
+   }
+  };
+
+ for( auto key : arcs ) {
+  if( ! s_af_arc.insert( key ).second )
+   continue;  // in the formulation already
+  const int val = key % 2;
+  const af_node tail = key / 2;
+  const Index i = tail / w;
+  const af_node st = tail % w;
+  const long c = ( v_W[ i ] >= 0 ) == bool( val ) ? v_af_w[ i ] : 0;
+  const af_node head = ( i + 1 ) * w + st + c;
+
+  newarcs.emplace_back( nullptr , ColVariable::kNonNegative );
+  auto a = & newarcs.back();
+  m_af_var[ key ] = a;  // the list keeps it where it is
+
+  put( tail , a , i ? -1 : 1 );  // out of the tail, the source sending 1
+  if( i + 1 < n )                // into the head, unless it is a sink
+   put( head , a , 1 );
+  if( val )
+   addto( & v_af_link[ i ] , a , -1 );
+  }
+
+ if( newarcs.empty() )
+  return;
+
+ add_dynamic_variables( l_af_arc , newarcs , issueMod );
+
+ // the rows still without a LinearFunction are being built [see
+ // af_generate()], those of the X having theirs first
+ for( auto row : addorder ) {
+  auto & coeffs = add[ row ];
+  if( auto lf = static_cast< LinearFunction * >( row->get_function() ) )
+   lf->add_variables( std::move( coeffs ) , issueMod );
+  else {
+   if( ( row >= v_af_link.data() ) && ( row < v_af_link.data() + n ) )
+    coeffs.insert( coeffs.begin() ,
+                   { & v_x[ row - v_af_link.data() ] , 1 } );
+   row->set_function( new LinearFunction( std::move( coeffs ) , 0 ) ,
+                      eNoMod );
+   }
+  }
+
+ std::list< FRowConstraint > rows;
+ for( auto v : neworder ) {
+  rows.emplace_back();
+  auto & r = rows.back();
+  r.set_function( new LinearFunction( std::move( newrows[ v ] ) , 0 ) ,
+                  eNoMod );
+  r.set_both( 0 , eNoMod );
+  m_af_flow[ v ] = & r;
+  }
+ // the new rows only have new arcs, which are 0 in any solution of before:
+ // no solution is cut away, and the formulation only grows
+ add_dynamic_constraints( l_af_flow , rows , issueMod ,
+                          Modification::eModCnsSet );
+
+ }  // end( BinaryKnapsackBlock::af_add_arcs )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackBlock::af_no_change( const char * method ) const
+{
+ if( f_form && ( AR & HasCns ) )
+  throw( std::logic_error( std::string( "BinaryKnapsackBlock::" ) + method +
+                           ": not possible with the arc-flow formulation" ) );
  }
 
 /*--------------------------------------------------------------------------*/
