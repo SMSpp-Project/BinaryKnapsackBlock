@@ -3,48 +3,10 @@
 /*--------------------------------------------------------------------------*/
 /** @file
  * Header file for the *concrete* class CoreDPBinaryKnapsackSolver, an exact
- * Solver for the (pure 0-1) Binary Knapsack encoded by a BinaryKnapsackBlock
- * based on a *core / non-dominated-state* dynamic program rather than the
- * textbook full-table O(n*C) one of DPBinaryKnapsackSolver.
- *
- * RATIONALE. The full-table DP scans the whole n x C table; on hard
- * (correlated, spanner) instances and on large-capacity ones (Pisinger
- * largecoeff R=1e7, Jooken W=1e10) this is hopeless in both time and memory.
- * The state of the art (Pisinger MINKNAP 1997, Martello-Pisinger-Toth COMBO
- * 1999, and the recent RECORD 2026) instead enumerates only the
- * *non-dominated* (profit, weight) states around an efficiency "break item",
- * pruning with LP / dominance / surrogate bounds, and is orders of magnitude
- * faster while keeping a small state set in memory.
- *
- * Why a subclass of BinaryKnapsackSolver and NOT of DPBinaryKnapsackSolver:
- * the latter's dynamic_programming() must fill the full final-slice label
- * profile lab[N][.] and the per-item predecessor graph pred[.][.], on which
- * its continuous-greedy step and solution reconstruction depend.
- * Materialising those is exactly what a core DP avoids; overriding only
- * dynamic_programming() would force rebuilding pred for every item and throw
- * away the memory win. The abstract base instead provides exactly the shared
- * non-algorithmic machinery - the raw mirror of the instance with its
- * incremental update under Modification and the normalized (positive,
- * maximisation) core - on which the core enumeration is built, with ALL the
- * state in the object (no file-scope globals), which also makes the Solver
- * reentrant -- a hard requirement for running many independent knapsack
- * solves concurrently (the coarse-grained parallel avenue via
- * ParallelBundleSolver, the only one that actually pays off).
- *
- * STATUS: implements the break-item core enumeration with dominance (Pareto
- * frontier) and the Dantzig LP bound (per-state pruning + global early-exit
- * ceiling), i.e. the MINKNAP scheme, plus the COMBO / RECORD machinery on top:
- * the Martello-Toth U2 ceiling, the surrogate relaxation with cardinality
- * constraints (fractional bound AND exact recursive solve, which both
- * certifies and raises the incumbent), weight- and profit-divisibility
- * reductions, Dembo-Hammer per-item fixing, fixing-by-dominance, the guarded
- * (read-only-checked) DP extension, item aggregation with multiplicity
- * reduction and binary-decomposed copy expansion, and the initial / pairing
- * heuristic pool (H1-H3, PH, TPH, SSPH, SPH, GCH). Handles the full
- * BinaryKnapsackBlock feature set: both objective senses, fixed variables,
- * negative weights / profits (via complementation), and continuous variables
- * (the integer Pareto frontier is combined with the fractional fill of the
- * continuous part).
+ * Solver for the (pure or mixed) 0-1 Knapsack encoded by a
+ * BinaryKnapsackBlock, based on the enumeration of the non-dominated states
+ * around the break item rather than on the full table of
+ * DPBinaryKnapsackSolver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -76,10 +38,98 @@ namespace SMSpp_di_unipi_it
 /*------------------- CLASS CoreDPBinaryKnapsackSolver ---------------------*/
 /*--------------------------------------------------------------------------*/
 /// core / non-dominated-state Dynamic Programming Solver for the 0-1 Knapsack
-/** Exact Solver for the BinaryKnapsackBlock that enumerates only the
- * non-dominated (profit, weight) states of the 0-1 knapsack instead of the
- * full n x C label table. See the file-level comment for the rationale and the
- * relation to DPBinaryKnapsackSolver. */
+/** Exact Solver for the BinaryKnapsackBlock
+ * \f[
+ *  \max \Big\{ \sum_{i=1}^n p_i x_i \;:\; \sum_{i=1}^n w_i x_i \leq C \,,\;
+ *              x \in \{ 0 , 1 \}^n \Big\}
+ * \f]
+ * with integer weights, after the items with negative weight or profit are
+ * complemented, the fixed ones removed and a minimization turned into a
+ * maximization. With the items sorted by non-increasing efficiency
+ * \f$ e_i = p_i / w_i \f$, the break item \f$ b \f$ is the first one that
+ * does not fit when the items are taken in that order, and the break
+ * solution takes the items \f$ 1 , \ldots , b - 1 \f$; its profit and weight
+ * are \f$ \bar{p} \f$ and \f$ \bar{w} \f$. The Solver enumerates only the
+ * deviations from the break solution, i.e., it removes items
+ * \f$ i < b \f$ and adds items \f$ i \geq b \f$, expanding the items in the
+ * order of their distance from \f$ b \f$ and keeping only the states
+ * \f$ ( p , w ) \f$ (profit and weight of a partial solution) that no other
+ * state dominates (\f$ p' \geq p \f$ and \f$ w' \leq w \f$), as in the
+ * MINKNAP algorithm [D. Pisinger, "A minimal algorithm for the 0-1 knapsack
+ * problem", Operations Research 45(5):758-767, 1997]. A state is pruned by
+ * the continuous (Dantzig) bound of what is left of it, and the whole
+ * enumeration stops when the incumbent reaches a ceiling: the bound
+ * \f$ U_2 \f$ of [S. Martello, P. Toth, "An upper bound for the zero-one
+ * knapsack problem and a branch and bound algorithm", European Journal of
+ * Operational Research 1(3):169-175, 1977], i.e., the larger of the two
+ * continuous bounds with \f$ x_b = 0 \f$ and with \f$ x_b = 1 \f$, or
+ * the surrogate bound below if smaller. The memory is that of the states, not
+ * the \f$ O( n C ) \f$ of the full table, which makes the Solver usable on
+ * instances with a large capacity.
+ *
+ * On top of the enumeration are the components of COMBO [S. Martello,
+ * D. Pisinger, P. Toth, "Dynamic programming and strong bounds for the 0-1
+ * knapsack problem", Management Science 45(3):414-424, 1999] and of RECORD
+ * [R. F. F. da Silva, T. A. de Queiroz, R. C. S. Schouery, "Solving hard
+ * instances from knapsack and bounded knapsack problems: a new
+ * state-of-the-art solver", arXiv:2604.05232, 2026], most of which can be
+ * switched off by a parameter and none of which changes the optimum:
+ *
+ * - the surrogate relaxation of the capacity and of a cardinality
+ *   constraint \f$ \sum_i x_i = k \f$, which is used when the number of
+ *   items of an improving solution can only be \f$ b - 1 \f$ or \f$ b \f$
+ *   (with 1-based indices) and gives, for a multiplier \f$ s \f$ of the
+ *   right sign,
+ *   \f[
+ *    \max \Big\{ \sum_i p_i x_i \;:\; \sum_i ( w_i + s ) x_i \leq C + s k
+ *                \,,\; x \in [ 0 , 1 ]^n \Big\} \,,
+ *   \f]
+ *   minimized over the integer \f$ s \f$ by a binary search on its
+ *   gradient [see intSurrogate, intSurrTrigger and intSurrAdapt];
+ *
+ * - the reduction of [R. S. Dembo, P. L. Hammer, "A reduction algorithm for
+ *   knapsack problems", Methods of Operations Research 36:49-60, 1980],
+ *   which fixes at its value in the break solution an item \f$ i \f$ whose
+ *   bound
+ *   \f[
+ *    \bar{p} \pm p_i + ( C - \bar{w} \mp w_i ) \, e_b
+ *   \f]
+ *   (+ for \f$ i \geq b \f$, - for \f$ i < b \f$) cannot beat the
+ *   incumbent [see intReductionFix and intLazyCore];
+ *
+ * - as in RECORD, the fixing of the items that an item already found
+ *   useless dominates [see intDominanceFix], the check that skips an item
+ *   whose expansion cannot produce a state [see intDPExtension], the
+ *   division of the capacity by the greatest common divisor of the weights
+ *   (and of the values by that of the profits), and the aggregation of
+ *   identical items into one item with a multiplicity;
+ *
+ * - the heuristics that give the first incumbent (the greedy fill after the
+ *   break solution, the same after dropping item \f$ b - 1 \f$, and the
+ *   same after dropping the least efficient taken items until \f$ b \f$
+ *   fits), and those run during the enumeration [see intPrimalHeur]: the
+ *   completion of a state by each single unprocessed item (PH), by a pair
+ *   of them (TPH, on small sets of pairs), by every subset of \f$ k \f$
+ *   random unprocessed items with \f$ 20 \, k \, 2^k \f$ at most the
+ *   number of states (SSPH), by a sample of the unprocessed items after
+ *   each expansion (SPH), and the greedy completion of a new incumbent
+ *   (GCH).
+ *
+ * The quickselect of the break item, and of the critical item of the
+ * surrogate relaxation, is that of [E. Balas, E. Zemel, "An algorithm for
+ * large zero-one knapsack problems", Operations Research 28(5):1130-1154,
+ * 1980]. The certificates of intReopt that avoid a solve after a
+ * Modification are our construction, argued at the parameter.
+ *
+ * The continuous variables of the BinaryKnapsackBlock are handled by
+ * combining the frontier of the integer states with the fractional fill of
+ * the continuous part. All the state is in the object, so that distinct
+ * Solvers can run concurrently on distinct Blocks.
+ *
+ * The class derives from BinaryKnapsackSolver rather than from
+ * DPBinaryKnapsackSolver since the latter needs the last column of the full
+ * table and the predecessors of every item, which are what the enumeration
+ * of the states avoids storing. */
 
 class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
 
@@ -151,10 +201,16 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   *   still fitting, no taken item with less profit and no other one with
   *   more; 3 = as 2, and moreover no solve also when some taken item lost
   *   profit, or some other one gained profit or lost weight, if for each such
-  *   item \f$ k \f$ the Lagrangian bound of the new data (capacity relaxed,
-  *   multiplier the efficiency of the break item) with
-  *   \f$ x_k = 1 - \bar{x}_k \f$ cannot beat \f$ \bar{x} \f$ (any better
-  *   solution must flip one of them); after a few failures in a row this
+  *   item \f$ k \f$ the Lagrangian bound of the new data with
+  *   \f$ x_k = 1 - \bar{x}_k \f$, i.e.,
+  *   \f[
+  *    \lambda C + ( p_k - \lambda w_k ) ( 1 - \bar{x}_k )
+  *    + \sum_{i \neq k} \max \{ 0 , p_i - \lambda w_i \}
+  *   \f]
+  *   with \f$ \lambda \f$ the efficiency of the break item, cannot beat
+  *   \f$ \bar{x} \f$ (since the other items did not change in a way that
+  *   favours any solution against \f$ \bar{x} \f$, a better solution must
+  *   flip one of them); after a few failures in a row this
   *   test is skipped for a number of solves that doubles with each further
   *   failure; 4 = as 3, and moreover an item \f$ k \f$ whose Lagrangian
   *   bound beats \f$ \bar{x} \f$ is tried again with the Martello-Toth
@@ -171,7 +227,10 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   *   has to be excluded by the bounds, and the items outside the new core
   *   have to take there their value in \f$ \bar{x} \f$ (as at the nodes
   *   of a branch-and-bound, or when a datum changes sign). Only the pure
-  *   0-1 case (no continuous variable) is warm started.
+  *   0-1 case (no continuous variable) is warm started. The certificates
+  *   of the levels 2 to 5 are our construction: each level only adds
+  *   sufficient conditions for \f$ \bar{x} \f$ to be optimal for the new
+  *   data, hence the optimum is the same as that of 0.
   *
   * The following ones switch the components of the core enumeration, all
   * exact (they change the running time, never the optimum), so that the

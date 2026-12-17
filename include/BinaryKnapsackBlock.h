@@ -1077,21 +1077,18 @@ class BinaryKnapsackBlock : public Block {
   }
 
 /*--------------------------------------------------------------------------*/
-/// register MCFBlock methods into the method factories
+/// register BinaryKnapsackBlock methods into the method factories
 /** Although in general private methods should not be commented, this one is
- * because it does the registration of the following MCFBlock methods:
+ * because it does the registration of the following BinaryKnapsackBlock
+ * methods:
  *
- * - chg_costs() (both range and subset version)
+ * - chg_weights() (both range and subset version)
  *
- * - chg_ucaps() (both range and subset version)
+ * - chg_profits() (both range and subset version)
  *
- * - chg_dfcts() (both range and subset version)
+ * - chg_capacity() (range version)
  *
- * - close_arcs() (both range and subset version)
- *
- * - open_arcs() (both range and subset version)
- *
- * into the corresponding method factories. */
+ * into the corresponding method factories, at the first call only. */
 
  static void static_initialization( void )
  {

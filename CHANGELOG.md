@@ -46,6 +46,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the Doxygen of `CoreDPBinaryKnapsackSolver` says what the Solver computes,
+  with the formulas of the enumeration around the break item, of the bound
+  U2, of the surrogate relaxation with a cardinality constraint and of the
+  reduction of Dembo and Hammer, and with the full references of MINKNAP,
+  COMBO, RECORD, U2, Dembo-Hammer and Balas-Zemel, it expands the names of the
+  heuristics, and it gives the Lagrangian bound of `intReopt` 3 and says
+  that the certificates of `intReopt` are our construction, and that of
+  `RECORDBinaryKnapsackSolver` gives the paper of RECORD
+
+- the Doxygen of `BinaryKnapsackBlock::static_initialization()` lists the
+  methods that it registers in the methods factory, `chg_weights()`,
+  `chg_profits()` and `chg_capacity()`, instead of those of `MCFBlock`
+
+- the Doxygen of `GreedyRelaxationBinaryKnapsackSolver` says that, with
+  `intIncremental` 0, `compute()` resumes the greedy fill from the first item
+  that has entered or left the relaxation, instead of filling the whole
+  knapsack again
+
 - `DPBinaryKnapsackSolver` keeps its predecessors, a table of N + 1 rows of
   up to C + 1 entries that is most of its memory, as bits rather than as
   bytes: the memory is 8 times smaller from N = 10000 (24.3 GB to 2.8 GB with
