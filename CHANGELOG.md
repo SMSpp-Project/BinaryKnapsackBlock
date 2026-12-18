@@ -202,6 +202,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - the shim of RECORD is included as a system header, so that the warnings of
   RECORD are not shown as those of the module
 
+- `DPBinaryKnapsackSolver` restarts from the first item whenever the
+  residual capacity, i.e., the capacity minus the weights of the items
+  fixed or preprocessed to 1, is larger than the one of the stored labels,
+  so that a restart gives the result of a solve from scratch in every case;
+  a lighter item fixed to 1 given by a `Subset` made the capacity grow and
+  the restart lose the solutions with the items preprocessed before as too
+  heavy, while a lighter item given by a `Range` restarted from the first
+  item even when nothing grew
+
+- `DPBinaryKnapsackSolver` names `dblReopt` in `dbl_par_idx2str()` and gives
+  its default in `get_dflt_dbl_par()`, so that it is written in a
+  `ComputeConfig` read out of the Solver and its default is not an
+  exception, and the `get_dbl_par()` and `get_int_par()` by name are
+  visible on the class
+
+- `DPBinaryKnapsackSolver::is_get_Solution_physical()` returns `true`, as
+  its `get_Solution()` builds the Solution out of the table and does not
+  write into the `BinaryKnapsackBlock`, as `BinaryKnapsackSolver` does
+
 ## [0.7.0] - 2026-11-16
 
 ### Added

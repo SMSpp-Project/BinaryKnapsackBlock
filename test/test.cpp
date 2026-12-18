@@ -33,7 +33,8 @@
  * representation, the netCDF round
  * trip, the abstract representation itself, the feasibility check with its
  * tolerances and a relaxed constraint, the R3 copy, the conditional bounds
- * of the Block and the branching of the relaxation Solver.
+ * of the Block, the restart of DPBinaryKnapsackSolver when the residual
+ * capacity grows and the branching of the relaxation Solver.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -1391,6 +1392,67 @@ void solve_levels( const std::vector< CoreDPBinaryKnapsackSolver * > & v ,
 
 /// what each kind of change lets the core DP reuse of the previous solve
 
+/// the restart of DPBinaryKnapsackSolver when the residual capacity grows,
+/// and its parameter dblReopt read by name
+
+void test_dp_restart( void )
+{
+ // the item 2, fixed to 1, leaves capacity 3: the item 0 is preprocessed as
+ // too heavy, and the labels up to the item 2 only hold the weights up to 3
+ Inst in;
+ in.C = 10;
+ in.W = { 8 , 2 , 7 };
+ in.P = { 10 , 1 , 0 };
+ in.I.assign( 3 , true );
+ in.fxd = { 0 , 0 , 2 };
+ auto b = build( in );
+ auto slv = attach( b );
+ solve_all( b , slv , "before the lighter fixed item" );
+
+ // the item 2 gets lighter by a Subset: the capacity grows to 10 and the
+ // item 0 fits again, which a restart from the item 2 would miss
+ std::vector< double > w = { 0 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "a fixed item lighter by a Subset" );
+
+ // the same by a Range, after making it heavy again
+ w = { 7 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Range( 2 , 3 ) );
+ solve_all( b , slv , "a fixed item heavier by a Range" );
+ w = { 1 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Range( 2 , 3 ) );
+ solve_all( b , slv , "a fixed item lighter by a Range" );
+
+ // an item preprocessed to 1 (nonpositive weight, nonnegative profit) that
+ // gets lighter by a Subset
+ b->unfix_x( 2 );
+ w = { -1 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "an item preprocessed to 1" );
+ w = { -3 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "an item preprocessed to 1 lighter by a Subset" );
+
+ // dblReopt by name, its name and its default, and the Solution that does
+ // not go through the Variable
+ for( auto & s : slv )
+  if( auto dp = dynamic_cast< DPBinaryKnapsackSolver * >( s.s ) ) {
+   const auto r = dp->get_dbl_par( "dblReopt" );
+   check( ( r >= 0 ) && ( r <= 1 ) , s.name + ": dblReopt by name is " +
+	  str( r ) );
+   const auto idx = DPBinaryKnapsackSolver::dblReopt;
+   check( dp->dbl_par_idx2str( idx ) == "dblReopt" , s.name +
+	  ": dblReopt has no name" );
+   check( dp->get_dflt_dbl_par( idx ) == 0 , s.name +
+	  ": the default of dblReopt is not 0" );
+   check( dp->is_get_Solution_physical() , s.name +
+	  ": get_Solution() is said to go through the Variable" );
+   }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
 void test_reopt_outcome( void )
 {
  // two efficient items fill the capacity, the third one is the break item
@@ -1616,6 +1678,7 @@ int main( void )
   { "fractional weights" , test_fractional_weights } ,
   { "rounding of the bounds" , test_rounding } ,
   { "reuse of the previous solve" , test_reopt_outcome } ,
+  { "restart when the capacity grows" , test_dp_restart } ,
   { "branching" , test_branch } };
 
  for( auto & [ name , f ] : cases ) {

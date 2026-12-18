@@ -131,6 +131,7 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
   dynamic_programming( std::floor( C ) );
 
  f_tainted = ( f_bound_prune != 0 );
+ f_iC = std::floor( C );
 
  greedy_algorithm( C );                     // solve the continuous knapsack
 
@@ -227,6 +228,13 @@ std::tuple< double , double > DPBinaryKnapsackSolver::preprocessing() {
 
   // new integer residual capacity
   Index iC = std::floor( C );
+
+  // the stored labels hold the weights up to the residual capacity of the
+  // solve that computed them: a larger one asks for all the items again,
+  // whatever made it grow (a larger capacity, a lighter item fixed or
+  // preprocessed to 1, an item no longer fixed)
+  if( iC > f_iC )
+   start_item = 0;
 
   // resize lab[ start_item ] according to the new iC
   if( iC + 1 < lab[ start_item ].size() )
@@ -968,9 +976,8 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
      break;
 
     // change Weights- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    // update modified weights checking the integrality property. 
-    // check also if a new weight increases the residual capacity making
-    // reoptimization not exploitable 
+    // update modified weights checking the integrality property; a weight
+    // that makes the residual capacity grow is caught by preprocessing()
     case( BinaryKnapsackBlockMod::eChgWeight ):
      for( Index i = tmod->rng().first ; i < tmod->rng().second ; i++ ) {  
       double nw = std::round( BKB->get_Weight( i ) );     // new weight
@@ -979,9 +986,6 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
        throw( std::invalid_argument(
         "DPBinaryKnapsackSolver::process_outstanding_Modification: weights "
         "must be integers" ) );
-
-      if( nw < v_W[ i ] )                  // it is not possible 
-       start_item = 0;                     // to re-optimize
 
       v_W[ i ] = nw;                       // update weight
       }
@@ -1040,9 +1044,8 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
      break;
 
     // change Weights- - - - - - - - - - - - - - - - - - - - - - - - - - - - 
-    // update modified weights checking the integrality property. 
-    // check also if a new weight increases the residual capacity making
-    // reoptimization not exploitable 
+    // update modified weights checking the integrality property; a weight
+    // that makes the residual capacity grow is caught by preprocessing()
     case( BinaryKnapsackBlockMod::eChgWeight ):
      for( auto i : tmod->nms() ) {
       double nw = std::round( BKB->get_Weight( i ) );     // new weight
@@ -1051,9 +1054,6 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
        throw( std::invalid_argument(
         "DPBinaryKnapsackSolver::process_outstanding_Modification: weights "
         "must be integers" ) );
-
-      if( ( nw < 0 ) && ( nw < v_W[ i ] ) )  // it is not possible 
-       start_item = 0;                       // to re-optimize
 
       v_W[ i ] = nw;                         // update weight
       }
