@@ -221,6 +221,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DPBinaryKnapsackSolver::is_get_Solution_physical()` returns `true`, as
   its `get_Solution()` builds the Solution out of the table and does not
   write into the `BinaryKnapsackBlock`, as `BinaryKnapsackSolver` does
+- a Variable added to or removed from the `LinearFunction` of the
+  Objective or of the Constraint is refused with an exception: both have one
+  term per item in the order of the items, which is how their coefficients
+  are translated into the data, and the removal was ignored, leaving in the
+  data the profit (or the weight) of the item, which its Solver kept using
 
 ## [0.7.0] - 2026-11-16
 

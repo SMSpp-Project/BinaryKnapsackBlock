@@ -999,6 +999,17 @@ void test_abstract_modifications( void )
         "follow the sense of the Objective" );
  solve_all( b , slv , "abstract, the sense" );
 
+ // a Variable taken out of the objective has no item its coefficient is
+ // translated into, and is refused rather than leaving the profit there
+ bool refused = false;
+ try {
+  lfo->remove_variable( 3 );
+  }
+ catch( const std::invalid_argument & ) {
+  refused = true;
+  }
+ check( refused , "a Variable taken out of the objective is not refused" );
+
  b->unregister_Solvers( true );
  delete b;
  }

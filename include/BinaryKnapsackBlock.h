@@ -797,8 +797,11 @@ class BinaryKnapsackBlock : public Block {
   *
   * - ObjectiveMod changing the sense of the objective function. 
   *
-  * Any other Modification reaching the BinaryKnapsackBlock will lead to 
-  * exception being thrown.
+  * The LinearFunction of the Objective and that of the Constraint have one
+  * term per item, in the order of the items, hence a FunctionModVars
+  * adding a Variable to either of them or removing one from it leads to an
+  * exception being thrown: a term is taken out by setting its coefficient
+  * to 0. Any other Modification leaves the data as they are.
   *
   * Note: any "physical" Modification resulting from processing an "abstract"
   *       one will be sent to the same channel (chnl). */

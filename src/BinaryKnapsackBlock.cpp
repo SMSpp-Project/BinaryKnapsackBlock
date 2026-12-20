@@ -1798,6 +1798,24 @@ void BinaryKnapsackBlock::guts_of_add_Modification( c_p_Mod mod ,
                                 "the wrong objective" ) );
   }
 
+ // FunctionModVars - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+ // the LinearFunction of the Objective and that of the Constraint have one
+ // term per item, in the order of the items, which is how a change of their
+ // coefficients is translated into the data [see above] and the other way
+ // round: a Variable added to or removed from them cannot be translated
+ if( auto tmod = dynamic_cast< const FunctionModVars * >( mod ) ) {
+  const auto f = tmod->function();
+  if( ( ( AR & HasObj ) && ( f == f_obj.get_function() ) ) ||
+      ( ( AR & HasCns ) && ( f == f_cnst.get_function() ) ) )
+   throw( std::invalid_argument( "BinaryKnapsackBlock::"
+                                 "guts_of_add_Modification: a Variable "
+                                 "added to or removed from the Objective or "
+                                 "the Constraint, which have one term per "
+                                 "item: its coefficient is to be changed "
+                                 "instead" ) );
+  return;
+  }
+
  // any other Modification leaves the data as they are: every Modification
  // comes here [see add_Modification()], so one not known is no error
 
