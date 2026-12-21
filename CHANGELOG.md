@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_record.sh` takes RECORD at the commit of its record of
+  `deps.tsv` of the umbrella, in place of the commit written in it
+
 - the Doxygen of `CoreDPBinaryKnapsackSolver` says what the Solver computes,
   with the formulas of the enumeration around the break item, of the bound
   U2, of the surrogate relaxation with a cardinality constraint and of the
