@@ -150,6 +150,8 @@ class BinaryKnapsackBlock : public Block {
 /** @name Other initializations
  *  @{ */
 
+ using Block::load;  // restore the hidden overloaded methods
+
  /// loads the Binary Knapsack instance from memory, copying
  /** Loads the Binary Knapsack instance from memory, copying the data from
   * the input parameters. The parameters are:
@@ -1418,7 +1420,7 @@ class BinaryKnapsackSolution : public Solution {
 
  void serialize( netCDF::NcGroup & group ) const override final;
 
- void print( std::ostream & output );
+ void print( std::ostream & output ) const override final;
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 

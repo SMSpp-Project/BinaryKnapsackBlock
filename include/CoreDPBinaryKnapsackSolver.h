@@ -182,6 +182,7 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
 /*--------------------------------------------------------------------------*/
 
  using BinaryKnapsackSolver::set_par;  // keep the other set_par() visible
+ using BinaryKnapsackSolver::get_int_par;
 
  /// set the int parameters of CoreDPBinaryKnapsackSolver
  /** Set the int parameters specific of CoreDPBinaryKnapsackSolver:

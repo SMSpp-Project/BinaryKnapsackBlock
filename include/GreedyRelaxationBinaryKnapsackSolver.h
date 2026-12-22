@@ -148,6 +148,7 @@ public:
  *  @{ */
 
  using BinaryKnapsackSolver::set_par;  // keep the other set_par() visible
+ using BinaryKnapsackSolver::get_int_par;
 
  /// set the int parameters specific of GreedyRelaxationBinaryKnapsackSolver
  /** Set the int parameters specific of GreedyRelaxationBinaryKnapsackSolver:

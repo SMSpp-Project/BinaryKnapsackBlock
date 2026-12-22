@@ -1940,7 +1940,7 @@ void BinaryKnapsackSolution::serialize( netCDF::NcGroup & group ) const
 
 /*--------------------------------------------------------------------------*/
 
-void BinaryKnapsackSolution::print( std::ostream & output )
+void BinaryKnapsackSolution::print( std::ostream & output ) const
 {
  for( Index i = 0 ; i < v_x.size() ; ++i )
   output << "x" << i << ": " << v_x[ i ] << std::endl;

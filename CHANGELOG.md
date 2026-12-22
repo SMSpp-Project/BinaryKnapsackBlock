@@ -172,6 +172,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `CoreDPBinaryKnapsackSolver` and `GreedyRelaxationBinaryKnapsackSolver`
+  keep in view the `get_int_par()` by name, which the one by index they
+  redefine hid when the class is the static type of the call;
+  `BinaryKnapsackBlock` keeps in view
+  `Block::load( const std::string & , char )`, which its `load()` from
+  memory hid; `BinaryKnapsackSolution::print()` is const, so that it
+  overrides `Solution::print()` and `operator<<` prints the values of the
+  variables instead of the address
+
 - `BinaryKnapsackBlock::static_initialization()` registers the methods only at its first
   call, as `Block::static_initialization()` recommends, the method being
   called again for each derived class that does not redefine it
