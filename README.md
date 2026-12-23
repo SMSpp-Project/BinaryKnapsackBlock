@@ -68,7 +68,8 @@ SMS++ lists. What follows is about building it yourself.
   commit (or the one of `--version`), under `$HOME/record` or the `--prefix`
   given, on Linux and macOS (on Windows RECORD is not used, since MSVC has
   neither its POSIX clocks nor its 128-bit integers); the installation
-  scripts of the umbrella call it.
+  scripts of the umbrella call it, with `--toolchain`, which it accepts as
+  every installer of a module does.
 
 ### Build and install with CMake
 

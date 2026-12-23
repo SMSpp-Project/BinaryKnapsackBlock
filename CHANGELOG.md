@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `tools/install_record.sh` and `.ps1` take `--toolchain` (`-Toolchain`),
+  the toolchain of `toolchains.tsv` of the umbrella, as every installer of
+  a module does, and refuse one of another system; `.ps1` refuses an
+  argument that is none of its parameters, which it took by position
+
 - `tools/install_record.sh` takes RECORD at the commit of its record of
   `deps.tsv` of the umbrella, in place of the commit written in it
 
