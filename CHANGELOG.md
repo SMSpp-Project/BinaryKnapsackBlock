@@ -194,6 +194,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `compute()`, and `DPBinaryKnapsackSolver::compute()` unlocks its mutex
   when processing the Modification throws
 
+- `DPBinaryKnapsackSolver` and `BinaryKnapsackSolver` give the read-lock
+  of the `BinaryKnapsackBlock` back also when loading it throws (say, on a
+  weight that is not integer), which left it locked forever (by the
+  `BlockLock` of SMS++)
+
 - `CoreDPBinaryKnapsackSolver` and `GreedyRelaxationBinaryKnapsackSolver`
   keep in view the `get_int_par()` by name, which the one by index they
   redefine hid when the class is the static type of the call;
