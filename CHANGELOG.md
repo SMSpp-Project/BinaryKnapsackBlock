@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FlagLock` of SMS++, which does the same, rather than by a private copy of
   it (`ModLock`)
 
+- `tools/install_record.sh` checks out RECORD in a shell of MSYS2 too (the
+  toolchains `ucrt64` and `clang64` of the umbrella), whose compilers have
+  the POSIX clocks and the 128-bit integers that RECORD uses, in place of
+  exiting with 3
+
 - `tools/install_record.sh` and `.ps1` take `--toolchain` (`-Toolchain`),
   the toolchain of `toolchains.tsv` of the umbrella, as every installer of
   a module does, and refuse one of another system; `.ps1` refuses an
