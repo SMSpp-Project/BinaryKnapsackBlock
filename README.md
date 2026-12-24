@@ -68,7 +68,8 @@ SMS++ lists. What follows is about building it yourself.
   without them the corresponding Solvers are not built.
   `tools/install_record.sh` checks out the sources of RECORD, at a fixed
   commit (or the one of `--version`), under `$HOME/record` or the `--prefix`
-  given, on Linux and macOS (on Windows RECORD is not used, since MSVC has
+  given, on Linux, macOS and, since SMS++ 0.9.0, in a shell of MSYS2, whose
+  GCC and Clang have them (with MSVC RECORD is not used, since MSVC has
   neither its POSIX clocks nor its 128-bit integers); the installation
   scripts of the umbrella call it, with `--toolchain`, which it accepts as
   every installer of a module does.
