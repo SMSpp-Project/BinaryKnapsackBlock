@@ -567,6 +567,98 @@ void BinaryKnapsackSolver::fractional_x( void )
  }  // end( BinaryKnapsackSolver::fractional_x )
 
 /*--------------------------------------------------------------------------*/
+
+double BinaryKnapsackSolver::pool_value( const std::vector< double > & x )
+ const
+{
+ if( x.size() != f_N )
+  return( - Inf< double >() );
+
+ double v = 0 , w = 0;
+ for( Index i = 0 ; i < f_N ; ++i ) {
+  const double xi = x[ i ];
+  if( ( xi != 0 ) && ( xi != 1 ) )
+   return( - Inf< double >() );
+  if( v_fxd[ i ] && ( xi != double( v_fxd[ i ] - 1 ) ) )
+   return( - Inf< double >() );
+  if( xi == 1 ) {
+   v += v_P[ i ];
+   w += v_W[ i ];
+   }
+  }
+
+ if( w > f_Cap + 1e-9 * std::max( 1.0 , std::abs( f_Cap ) ) )
+  return( - Inf< double >() );
+ return( f_sense ? v : - v );
+
+ }  // end( BinaryKnapsackSolver::pool_value )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackSolver::pool_restart( void )
+{
+ v_pool_prev.clear();
+ if( f_max_sol > 1 )
+  for( auto & x : v_pool ) {
+   const double v = pool_value( x );
+   if( v > - Inf< double >() )
+    v_pool_prev.emplace_back( v , std::move( x ) );
+   }
+
+ v_pool.clear();
+ v_pool_val.clear();
+ f_pool_cur = 0;
+
+ }  // end( BinaryKnapsackSolver::pool_restart )
+
+/*--------------------------------------------------------------------------*/
+
+double BinaryKnapsackSolver::pool_build(
+          std::vector< std::pair< double , std::vector< double > > > & cand ,
+          double best )
+{
+ v_pool.assign( 1 , f_x );
+ v_pool_val.assign( 1 , best );
+ f_pool_cur = 0;
+
+ // a candidate better than f_x, which only an inexact solve leaves, comes
+ // first: all are then sorted, f_x included
+ const double tol = 1e-9 * std::max( 1.0 , std::abs( best ) );
+ bool better = false;
+ for( const auto & c : cand )
+  if( c.first > best + tol )
+   better = true;
+ if( better ) {
+  cand.emplace_back( best , f_x );
+  v_pool.clear();
+  v_pool_val.clear();
+  }
+
+ std::stable_sort( cand.begin() , cand.end() ,
+                   []( const auto & a , const auto & b ) {
+                    return( a.first > b.first );
+                    } );
+
+ for( auto & c : cand ) {
+  if( v_pool.size() >= std::size_t( f_max_sol ) )
+   break;
+  if( c.first == - Inf< double >() )
+   continue;
+  if( std::find( v_pool.begin() , v_pool.end() , c.second ) != v_pool.end() )
+   continue;
+  v_pool.push_back( std::move( c.second ) );
+  v_pool_val.push_back( c.first );
+  }
+
+ cand.clear();
+ if( ! better )
+  return( best );
+ f_x = v_pool.front();
+ return( v_pool_val.front() );
+
+ }  // end( BinaryKnapsackSolver::pool_build )
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE METHODS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -590,6 +682,10 @@ void BinaryKnapsackSolver::load( void )
  f_norm_valid = false;
  v_fix_queue.clear();
  v_fix_queued.clear();
+ v_pool.clear();               // the solutions are of another instance
+ v_pool_val.clear();
+ v_pool_prev.clear();
+ f_pool_cur = 0;
 
  if( ! f_Block ) {
   f_N = 0;

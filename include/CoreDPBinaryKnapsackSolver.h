@@ -24,6 +24,8 @@
 /*------------------------------ INCLUDES ----------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+#include <cmath>
+
 #include "BinaryKnapsackSolver.h"
 
 /*--------------------------------------------------------------------------*/
@@ -121,6 +123,19 @@ namespace SMSpp_di_unipi_it
  * 1980]. The certificates of intReopt that avoid a solve after a
  * Modification are our construction, argued at the parameter.
  *
+ * With intMaxSol > 1 [see BinaryKnapsackSolver::new_var_solution()], the
+ * pool of the solutions is made of the packings that the solve meets: each
+ * incumbent that a better one replaces (the first one being the best of
+ * the initial heuristics), the solution of the small core of intLazyCore,
+ * the previous solution repaired (see intReopt), and the solutions of the
+ * last pool still feasible for the new data, priced again. Pruning, fixing
+ * and the ceiling are those of the optimum alone, so that the run is the
+ * same: the first solution is optimal, the others are feasible, distinct
+ * and by non-increasing value, but they need not be the second best, the
+ * third best and so on. Only in the pure 0-1 case; the Solver deriving
+ * from this one with their own engine (COMBO, RECORD) add to their optimum
+ * the previous solution and the last pool only.
+ *
  * The continuous variables of the BinaryKnapsackBlock are handled by
  * combining the frontier of the integer states with the fractional fill of
  * the continuous part. All the state is in the object, so that distinct
@@ -159,7 +174,17 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   intReductionFix ,              ///< Dembo-Hammer reduction fixing on / off
   intPrimalHeur ,                ///< primal heuristics during the enumeration
   intLazyCore ,                  ///< fixed core around the break item
+  intUseCutOff ,                 ///< whether the cutoffs stop the solve
+  intEpsDomination ,             ///< how dblDomEps is spent
   intLastCDPBKSlvPar             ///< first allowed new int par for derived
+  };
+
+ /// public enum for the double algorithmic parameters
+
+ enum dbl_par_type_CDPBKSlv {
+  dblDomEps = dblLastAlgPar ,    ///< the error the solve may make
+  dblDomAcc ,                    ///< the share of the accuracy it may use
+  dblLastCDPBKSlvPar             ///< first allowed new double par for derived
   };
 
 /*--------------------------------------------------------------------------*/
@@ -172,7 +197,8 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
                                 f_surr_adapt( 1 ) , f_rec_left( 0 ) ,
                                 f_state_cap( -1 ) , f_dp_ext( 1 ) ,
                                 f_dom_fix( 2 ) , f_red_fix( 1 ) , f_heur( 1 ) ,
-                                f_lazy_core( 1 ) , f_prev_valid( false )
+                                f_lazy_core( 1 ) , f_use_cut( 0 ) ,
+                                f_eps_dom( 0 ) , f_prev_valid( false )
   { f_relax_data = false; }
 
  ~CoreDPBinaryKnapsackSolver() override = default;
@@ -280,7 +306,45 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   *   the given lower bound) is fixed at its break value; the core
   *   enumeration then runs on the remaining items only, or on the whole
   *   instance if they are more than half of it. This spares the sorting of
-  *   the whole instance, which dominates the solve of the easy ones. */
+  *   the whole instance, which dominates the solve of the easy ones.
+  *
+  * The last two ones let the solve stop before the optimum is proven, and
+  * are off by default:
+  *
+  * - intUseCutOff [0]: which cutoffs of Solver stop the solve of the pure
+  *   0-1 case, a bit mask [see dblUpCutOff and dblLwCutOff]. With
+  *   \f$ c \f$ the cutoff on the side of the bounds (dblLwCutOff for a
+  *   maximization, dblUpCutOff for a minimization; the values here are in
+  *   the maximization sense), bit 0 (+1) floors the incumbent of the core
+  *   enumeration at \f$ c \f$ (with the previous solution, see intReopt,
+  *   at the larger of the two): if no solution beats it, \f$ z^* \leq c
+  *   \f$ is proven and compute() returns kCutOff, the bound being
+  *   \f$ c \f$ and the solution the better of the previous one and of the
+  *   greedy fill in order of efficiency. With \f$ c' \f$ the cutoff on
+  *   the side of the solutions (dblUpCutOff for a maximization, dblLwCutOff
+  *   for a minimization), bit 1 (+2) stops the enumeration as soon as the
+  *   incumbent reaches \f$ c' \f$: if the optimum is not proven yet,
+  *   compute() returns kCutOff, the solution is the incumbent and the bound
+  *   the Dantzig one. COMBOBinaryKnapsackSolver and
+  *   RECORDBinaryKnapsackSolver apply bit 0 alone;
+  *
+  * - intEpsDomination [0]: how the error \f$ \varepsilon \f$ of dblDomEps
+  *   and dblDomAcc is spent by the core enumeration of the pure 0-1 case.
+  *   0: a state, and the fixing of an item by the reduction or by
+  *   dominance, is cut when its bound is below \f$ z + \max\{ \delta ,
+  *   \varepsilon \} \f$, with \f$ z \f$ the incumbent and \f$ \delta
+  *   \f$ the margin of an improving solution (the gcd of the profits, if
+  *   integer), and the enumeration stops when \f$ z \f$ is within
+  *   \f$ \varepsilon \f$ of the ceiling: every subtree so cut is worth
+  *   less than \f$ z + \varepsilon \f$, hence \f$ z^* < z +
+  *   \varepsilon \f$. 1: the cuts use \f$ \varepsilon / 2 \f$, and in
+  *   the merge by weight a state is also removed when its profit is not
+  *   larger than that of the last state kept plus \f$ \sigma =
+  *   \varepsilon / ( 2 n ) \f$, \f$ n \f$ the units of the core: the
+  *   kept state dominates it within \f$ \sigma \f$, and each merge with a
+  *   removal adds \f$ \sigma \f$ to the error, at most \f$ \varepsilon
+  *   / 2 \f$ in all. In both cases get_ub() - get_lb() is the error so
+  *   accounted, and compute() returns kOK. */
 
  void set_par( idx_type par , int value ) override {
   if( ( par >= intReopt ) && ( par < intLastCDPBKSlvPar ) )
@@ -307,7 +371,8 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  [[nodiscard]] int get_dflt_int_par( idx_type par ) const override {
-  static constexpr int dflt[] = { 0 , 2 , 2000 , 1 , 1 , 2 , 1 , 1 , 1 };
+  static constexpr int dflt[] = { 0 , 2 , 2000 , 1 , 1 , 2 , 1 , 1 , 1 , 0 ,
+                                  0 };
   if( ( par >= intReopt ) && ( par < intLastCDPBKSlvPar ) )
    return( dflt[ par - intReopt ] );
   return( BinaryKnapsackSolver::get_dflt_int_par( par ) );
@@ -332,6 +397,90 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   return( BinaryKnapsackSolver::int_par_idx2str( idx ) );
   }
 
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ using BinaryKnapsackSolver::get_dbl_par;
+
+ /// set the double parameters of CoreDPBinaryKnapsackSolver
+ /** The error that the core enumeration of the pure 0-1 case may make
+  * [see intEpsDomination], with the names and the meaning of those of the
+  * dynamic programs of UCBlock:
+  *
+  * - dblDomEps [0]: the error \f$ \varepsilon \f$; 0 (the default) keeps
+  *   the solve exact, and a negative value is 0;
+  *
+  * - dblDomAcc [0]: \f$ \theta \f$; when positive, \f$ \varepsilon \f$ is
+  *   the larger of dblDomEps and \f$ \theta \f$ times the accuracy asked to
+  *   the Solver, i.e., the larger of dblAbsAcc (if finite) and of dblRelAcc
+  *   times \f$ \max\{ | v | , 1 \} \f$, \f$ v \f$ a lower bound on the
+  *   absolute value of the optimum that the greedy packing and the Dantzig
+  *   bound give (0 if they differ in sign), as a LagBFunction passes them
+  *   on from the Solver of its dual.
+  *
+  * dblRelAcc, dblAbsAcc, dblUpCutOff and dblLwCutOff are kept for the use
+  * above and for intUseCutOff; the others go to Solver. */
+
+ void set_par( idx_type par , double value ) override {
+  switch( par ) {
+   case( dblDomEps ): f_dom_eps = std::max( value , 0.0 ); return;
+   case( dblDomAcc ): f_dom_acc = std::max( value , 0.0 ); return;
+   case( dblRelAcc ): f_rel_acc = value; return;
+   case( dblAbsAcc ): f_abs_acc = value; return;
+   case( dblUpCutOff ): f_up_cut = value; return;
+   case( dblLwCutOff ): f_lw_cut = value; return;
+   }
+  BinaryKnapsackSolver::set_par( par , value );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] idx_type get_num_dbl_par( void ) const override {
+  return( idx_type( dblLastCDPBKSlvPar ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] double get_dbl_par( idx_type par ) const override {
+  switch( par ) {
+   case( dblDomEps ): return( f_dom_eps );
+   case( dblDomAcc ): return( f_dom_acc );
+   case( dblRelAcc ): return( f_rel_acc );
+   case( dblAbsAcc ): return( f_abs_acc );
+   case( dblUpCutOff ): return( f_up_cut );
+   case( dblLwCutOff ): return( f_lw_cut );
+   }
+  return( BinaryKnapsackSolver::get_dbl_par( par ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] double get_dflt_dbl_par( idx_type par ) const override {
+  if( ( par == dblDomEps ) || ( par == dblDomAcc ) )
+   return( 0 );
+  return( BinaryKnapsackSolver::get_dflt_dbl_par( par ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] idx_type dbl_par_str2idx( const std::string & name )
+  const override {
+  if( name == "dblDomEps" )
+   return( dblDomEps );
+  if( name == "dblDomAcc" )
+   return( dblDomAcc );
+  return( BinaryKnapsackSolver::dbl_par_str2idx( name ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] const std::string & dbl_par_idx2str( idx_type idx )
+  const override {
+  static const std::string names[] = { "dblDomEps" , "dblDomAcc" };
+  if( ( idx >= dblDomEps ) && ( idx < dblLastCDPBKSlvPar ) )
+   return( names[ idx - dblDomEps ] );
+  return( BinaryKnapsackSolver::dbl_par_idx2str( idx ) );
+  }
+
 /*--------------------------------------------------------------------------*/
 /*--------------------- METHODS FOR SOLVING THE MODEL ----------------------*/
 /*--------------------------------------------------------------------------*/
@@ -344,14 +493,26 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
 /*---------------------- METHODS FOR READING RESULTS -----------------------*/
 /*--------------------------------------------------------------------------*/
 
- OFValue get_lb( void ) override { return( get_var_value() ); }
+ /// a lower bound on the optimum
+ /** For a maximization, the value of the current solution [see
+  * new_var_solution()]; for a minimization, that of the solution of the
+  * run less the error it may have made [see intUseCutOff and
+  * intEpsDomination], or the cutoff it has proven. */
 
- OFValue get_ub( void ) override { return( get_var_value() ); }
+ OFValue get_lb( void ) override {
+  return( f_sense ? cur_value() : - ( f_obj + f_ub_extra ) );
+  }
+
+ /// an upper bound on the optimum, as get_lb() with the senses swapped
+
+ OFValue get_ub( void ) override {
+  return( f_sense ? f_obj + f_ub_extra : - cur_value() );
+  }
 
  /// return the value of the (current) solution, in the Block's own sense
 
  OFValue get_var_value( void ) override {
-  return( f_sense ? f_obj : - f_obj );
+  return( f_sense ? cur_value() : - cur_value() );
   }
 
  /// write the current solution into the variables of the BinaryKnapsackBlock
@@ -628,13 +789,99 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
  int f_red_fix;                   ///< the intReductionFix parameter
  int f_heur;                      ///< the intPrimalHeur parameter
  int f_lazy_core;                 ///< the intLazyCore parameter
+ int f_use_cut;                   ///< the intUseCutOff parameter
+ int f_eps_dom;                   ///< the intEpsDomination parameter
+
+ double f_dom_eps = 0;            ///< dblDomEps
+ double f_dom_acc = 0;            ///< dblDomAcc
+ double f_rel_acc = 1e-6;         ///< dblRelAcc [see dblDomAcc]
+ double f_abs_acc = Inf< double >();   ///< dblAbsAcc [see dblDomAcc]
+ double f_up_cut = Inf< double >();    ///< dblUpCutOff
+ double f_lw_cut = - Inf< double >();  ///< dblLwCutOff
+
+ /* what a solve may stop at and the error it may make, in the frame of the
+  * call of core_enumerate_engine() under way: set by solve_integer_core()
+  * and core_enumerate() around the calls they make - - - - - - - - - - - */
+
+ double f_eps_cut = 0;            ///< the widening of the cuts
+ double f_eps_sig = 0;            ///< the error the eps-dominance may make
+                                  ///< over all the merges [see
+                                  ///< intEpsDomination]
+ double f_slack = 0;              ///< the error it has made
+ double f_sol_cut = Inf< double >();  ///< the value that stops the
+                                  ///< enumeration [see intUseCutOff]
+ bool f_cut_hit = false;          ///< if the enumeration stopped there
+ bool f_collect = false;          ///< if the packings met are collected
+ std::vector< std::vector< char > > v_cand;  ///< the packings met
+
+ /* the outcome of the last compute() - - - - - - - - - - - - - - - - - - - */
+
+ int f_status = kOK;              ///< what it returned
+ double f_ub_extra = 0;           ///< the upper bound (maximization sense)
+                                  ///< less f_obj
+ double f_cut_floor = - Inf< double >();  ///< the bound cutoff proven, in
+                                  ///< the core, - Inf if none
+ double f_gap = 0;                ///< the error the solve may have made
+
+ /// the value of the current solution, maximization sense
+ double cur_value( void ) const {
+  return( f_pool_cur ? v_pool_val[ f_pool_cur ] : f_obj );
+  }
+
+ /// the error \f$ \varepsilon \f$ [see dblDomEps and dblDomAcc]
+ double dom_eps( void ) const {
+  if( f_dom_acc <= 0 )
+   return( f_dom_eps );
+  // a lower bound on | v |, v the optimum: f_base plus the greedy packing
+  // and plus the Dantzig bound bracket it
+  std::vector< char > gin;
+  double ub;
+  const double lo = f_base + greedy_packing( gin , ub );
+  const double up = f_base + ub;
+  const double va = ( lo >= 0 ) ? lo : ( ( up <= 0 ) ? - up : 0 );
+  double acc = std::max( f_rel_acc , 0.0 ) * std::max( va , 1.0 );
+  if( std::isfinite( f_abs_acc ) )
+   acc = std::max( acc , f_abs_acc );
+  return( std::max( f_dom_eps , f_dom_acc * acc ) );
+  }
+
+ /// the bound cutoff in the core, - Inf if none [see intUseCutOff]
+ double cut_floor( void ) const {
+  const double c = f_sense ? f_lw_cut : - f_up_cut;
+  return( ( ( f_use_cut & 1 ) && ( c > - Inf< double >() ) )
+          ? c - f_base : - Inf< double >() );
+  }
+
+ /// the solution cutoff in the core, + Inf if none [see intUseCutOff]
+ double cut_ceiling( void ) const {
+  const double c = f_sense ? f_up_cut : - f_lw_cut;
+  return( ( ( f_use_cut & 2 ) && ( c < Inf< double >() ) )
+          ? c - f_base : Inf< double >() );
+  }
+
+ /// the answer of a solve that has proven the bound cutoff \p L
+ /** Writes in \p in the better of the previous solution \p win, of value
+  * \p wlb in the core (- Inf if none), and of the greedy fill of the core
+  * in order of efficiency, returns its value and records \p L [see
+  * f_cut_floor]. */
+
+ double cutoff_reached( std::vector< char > & in , std::vector< char > & win ,
+                        double wlb , double L );
+
+ /// the greedy fill of the core in order of efficiency
+ /** Takes the items of the integer core by non-increasing efficiency,
+  * each that fits; writes the selection in \p in, returns its value in the
+  * core, and sets \p ub to the Dantzig bound of the core. */
+
+ double greedy_packing( std::vector< char > & in , double & ub ) const;
 
  /// the field holding the int parameter @p par of this class
 
  int * int_par_ptr( idx_type par ) {
   int * const f[] = { & f_reopt , & f_surrogate , & f_surr_trigger ,
                       & f_surr_adapt , & f_dp_ext , & f_dom_fix ,
-                      & f_red_fix , & f_heur , & f_lazy_core };
+                      & f_red_fix , & f_heur , & f_lazy_core ,
+                      & f_use_cut , & f_eps_dom };
   return( f[ par - intReopt ] );
   }
 
@@ -643,7 +890,8 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
  static const std::vector< std::string > & par_names( void ) {
   static const std::vector< std::string > n = { "intReopt" , "intSurrogate" ,
    "intSurrTrigger" , "intSurrAdapt" , "intDPExtension" ,
-   "intDominanceFix" , "intReductionFix" , "intPrimalHeur" , "intLazyCore" };
+   "intDominanceFix" , "intReductionFix" , "intPrimalHeur" , "intLazyCore" ,
+   "intUseCutOff" , "intEpsDomination" };
   return( n );
   }
  bool f_prev_valid;               ///< v_prev_x holds the last optimal solution

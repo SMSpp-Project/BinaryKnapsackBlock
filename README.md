@@ -26,7 +26,9 @@ split to two different projects):
     aggregation reductions, primal heuristics), orders of magnitude faster
     than the full-table DP, which can reuse the previous solution after a
     change of the data, as the incumbent or, when the change provably cannot
-    affect its optimality, as the answer;
+    affect its optimality, as the answer, and which can report up to
+    `intMaxSol` solutions, stop at the cutoffs (`intUseCutOff`) and within
+    a given error (`dblDomEps`, `dblDomAcc`, `intEpsDomination`);
 
   - `RECORDBinaryKnapsackSolver` and `COMBOBinaryKnapsackSolver`, which hand
     the integer core to the external RECORD and COMBO solvers, with the same

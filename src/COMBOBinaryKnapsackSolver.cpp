@@ -50,19 +50,25 @@ double COMBOBinaryKnapsackSolver::solve_integer_core(
 
  // warm start (intReopt): the previous solution, repaired to the current
  // data, is the incumbent COMBO has to beat, which it prunes against from
- // the start; if it finds nothing better, that solution is the optimum
- if( f_reopt && f_prev_valid ) {
-  std::vector< char > win;
-  const double lb = warm_incumbent( win );
-  if( lb > - Inf< double >() ) {
-   const long long zr = combo_bridge::solve_01(
-                     int( n ) , p.data() , w.data() , f_C , in ,
-                     static_cast< long long >( lb ) + 1 );
-   if( double( zr ) > lb )
-    return( double( zr ) );
+ // the start; if it finds nothing better, that solution is the optimum. So
+ // is the bound cutoff [see intUseCutOff], which is then proven
+ std::vector< char > win;
+ const double wlb = ( f_reopt && f_prev_valid ) ? warm_incumbent( win )
+                                                 : - Inf< double >();
+ const double L = cut_floor();
+ const double lb = std::max( wlb , L );
+ if( lb > - Inf< double >() ) {
+  const long long zr = combo_bridge::solve_01(
+                    int( n ) , p.data() , w.data() , f_C , in ,
+                    static_cast< long long >(
+                     std::min( std::floor( lb ) , 4e18 ) ) + 1 );
+  if( double( zr ) > lb )
+   return( double( zr ) );
+  if( wlb >= L ) {
    in.swap( win );
-   return( lb );
+   return( wlb );
    }
+  return( cutoff_reached( in , win , wlb , L ) );
   }
 
  return( double( combo_bridge::solve_01( int( n ) , p.data() , w.data() ,

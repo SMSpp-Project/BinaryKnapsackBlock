@@ -143,8 +143,13 @@ int CoreDPBinaryKnapsackSolver::compute( bool changedvars )
  if( update_instance() )       // process all the pending modifications
   extract_instance();          // anything changed: rebuild the cores
 
+ pool_restart();               // the last pool, priced for the new data
+ f_status = kOK;
+ f_ub_extra = 0;
+
  if( f_C < 0 ) {                 // capacity exhausted by the fixed-to-1 items
   f_obj = - Inf< double >();
+  v_pool_prev.clear();
   unlock();
   return( kInfeasible );
   }
@@ -161,7 +166,7 @@ int CoreDPBinaryKnapsackSolver::compute( bool changedvars )
  f_prev_valid = true;
 
  unlock();
- return( kOK );
+ return( f_status );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -222,19 +227,55 @@ void CoreDPBinaryKnapsackSolver::enumerate_states( void )
  // with continuous variables the Pareto-frontier + fractional-fill scheme
  f_obj = f_base;
  std::vector< char > in;
+ f_cut_hit = false;
+ f_cut_floor = - Inf< double >();
+ f_gap = 0;
+ v_cand.clear();
  if( v_cw.empty() ) {
   double z = - Inf< double >();
   f_outcome = ( f_reopt && f_prev_valid ) ? 1 : 0;
   if( ( f_reopt >= 2 ) && f_prev_valid )
    z = f_reopt >= 5 ? still_optimal_by_items( in ) : last_still_optimal( in );
-  if( z == - Inf< double >() )
+  if( z == - Inf< double >() ) {
+   f_collect = ( f_max_sol > 1 );
    z = solve_integer_core( in );
+   f_collect = false;
+   }
   f_obj += z;
+
+  // what the solve has proven: a bound cutoff, the optimum within a
+  // solution cutoff (the Dantzig bound above it), or the optimum within the
+  // error it may have made
+  if( f_cut_floor > - Inf< double >() ) {
+   f_status = kCutOff;
+   f_ub_extra = f_cut_floor + f_base + f_gap - f_obj;
+   }
+  else
+   if( f_cut_hit ) {
+    std::vector< char > gin;
+    double ub;
+    greedy_packing( gin , ub );
+    f_status = kCutOff;
+    f_ub_extra = std::max( ub + f_base - f_obj , f_gap );
+    }
+   else
+    f_ub_extra = f_gap;
+  const bool exact = ( f_status == kOK ) && ( f_gap == 0 );
+
   if( f_reopt >= 2 ) {         // the core and solution the next solve checks
    f_last_C = f_C;
    v_last_w = v_w;  v_last_p = v_p;
    v_last_orig = v_orig;  v_last_comp = v_comp;
    v_last_in = in;
+   if( ! exact )               // not proven optimal: nothing to certify
+    v_last_in.clear();
+   }
+
+  // the warm solution is offered to the pool as well [see intMaxSol]
+  if( ( f_max_sol > 1 ) && f_reopt && f_prev_valid ) {
+   std::vector< char > win;
+   if( warm_incumbent( win ) > - Inf< double >() )
+    v_cand.push_back( std::move( win ) );
    }
   }
  else {
@@ -243,11 +284,30 @@ void CoreDPBinaryKnapsackSolver::enumerate_states( void )
   f_obj += solve_with_continuous( in , cx );
   for( std::size_t j = 0 ; j < v_cw.size() ; ++j )
    f_x[ v_corig[ j ] ] = v_ccomp[ j ] ? ( 1.0 - cx[ j ] ) : cx[ j ];
+  v_pool_prev.clear();          // one solution only
   }
 
  // complemented items contribute x_orig = 1 - ( chosen in the core )
  for( std::size_t i = 0 ; i < v_w.size() ; ++i )
   f_x[ v_orig[ i ] ] = v_comp[ i ] ? double( 1 - in[ i ] ) : double( in[ i ] );
+
+ // the pool: the solutions of the last one still feasible and the packings
+ // met by this solve, priced on the original items [see intMaxSol]
+ if( ( f_max_sol > 1 ) && v_cw.empty() ) {
+  auto cand = std::move( v_pool_prev );
+  for( const auto & c : v_cand ) {
+   std::vector< double > x( f_x );
+   for( std::size_t i = 0 ; i < v_w.size() ; ++i )
+    x[ v_orig[ i ] ] = v_comp[ i ] ? double( 1 - c[ i ] ) : double( c[ i ] );
+   const double v = pool_value( x );
+   cand.emplace_back( v , std::move( x ) );
+   }
+  const double best = pool_build( cand , f_obj );
+  f_ub_extra = std::max( f_obj + f_ub_extra - best , 0.0 );
+  f_obj = best;
+  }
+ v_cand.clear();
+ v_pool_prev.clear();
 
  // the data and the solution that intReopt 5 checks, on the original items
  if( f_reopt >= 5 ) {
@@ -260,6 +320,8 @@ void CoreDPBinaryKnapsackSolver::enumerate_states( void )
    v_last_fxd = v_fxd;
    f_last_Cap = f_Cap;
    v_last_x = f_x;
+   if( ( f_status != kOK ) || ( f_gap != 0 ) )
+    v_last_x.clear();          // not proven optimal: nothing to certify
    }
   else
    v_last_x.clear();
@@ -273,17 +335,79 @@ double CoreDPBinaryKnapsackSolver::solve_integer_core(
 {
  // the extracted integer core, solved by the full break-item core enumeration;
  // when warm started, the repaired previous solution floors the incumbent and
- // is itself the answer if nothing strictly beats it
- if( ! ( f_reopt && f_prev_valid ) )
-  return( core_enumerate( v_w , v_p , f_C , in , - Inf< double >() , false ) );
+ // is itself the answer if nothing strictly beats it; so does the bound
+ // cutoff, which is proven if nothing beats it, and the solution cutoff and
+ // the error of intEpsDomination are passed to the enumeration
+ const double eps = dom_eps();
+ f_eps_cut = ( f_eps_dom == 1 ) ? eps / 2 : eps;
+ f_eps_sig = ( f_eps_dom == 1 ) ? eps / 2 : 0;
+ f_slack = 0;
+ f_sol_cut = cut_ceiling();
+ const double L = cut_floor();
 
  std::vector< char > win;
- const double lb = warm_incumbent( win );
+ const double wlb = ( f_reopt && f_prev_valid ) ? warm_incumbent( win )
+                                                 : - Inf< double >();
+ const double lb = std::max( wlb , L );
  const double z = core_enumerate( v_w , v_p , f_C , in , lb , false );
- if( ( z == - Inf< double >() ) && ( lb > - Inf< double >() ) ) {
+ f_gap = ( eps > 0 ) ? f_eps_cut + f_slack : 0;
+ f_eps_cut = f_eps_sig = 0;
+ f_sol_cut = Inf< double >();
+
+ if( ( z > - Inf< double >() ) || ( lb == - Inf< double >() ) )
+  return( z );
+ if( wlb >= L ) {
   in.swap( win );
-  return( lb );
+  return( wlb );
   }
+ return( cutoff_reached( in , win , wlb , L ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double CoreDPBinaryKnapsackSolver::cutoff_reached( std::vector< char > & in ,
+                                                   std::vector< char > & win ,
+                                                   double wlb , double L )
+{
+ f_cut_floor = L;
+ double ub;
+ const double zg = greedy_packing( in , ub );
+ if( wlb > zg ) {
+  in.swap( win );
+  return( wlb );
+  }
+ return( zg );
+ }
+
+/*--------------------------------------------------------------------------*/
+
+double CoreDPBinaryKnapsackSolver::greedy_packing( std::vector< char > & in ,
+                                                   double & ub ) const
+{
+ const std::size_t m = v_w.size();
+ std::vector< std::size_t > ord( m );
+ std::iota( ord.begin() , ord.end() , 0 );
+ std::sort( ord.begin() , ord.end() , [ this ]( std::size_t a ,
+                                                std::size_t b ) {
+  return( v_p[ a ] * double( v_w[ b ] ) > v_p[ b ] * double( v_w[ a ] ) );
+  } );
+
+ in.assign( m , 0 );
+ long r = f_C;
+ double z = 0;
+ ub = Inf< double >();
+ for( const auto k : ord ) {
+  if( v_w[ k ] <= r ) {
+   in[ k ] = 1;
+   r -= v_w[ k ];
+   z += v_p[ k ];
+   }
+  else
+   if( ub == Inf< double >() )  // the critical item: the Dantzig bound
+    ub = z + v_p[ k ] * double( r ) / double( v_w[ k ] );
+  }
+ if( ub == Inf< double >() )     // everything fits
+  ub = z;
  return( z );
  }
 
@@ -708,7 +832,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
  const double eb = key[ b ].e;
  const double base = psumb + double( C - wsumb ) * eb;
  const double ztol = 1e-12 * std::max( 1.0 , std::abs( base ) );
- const double margin = intp ? ( 1 - ztol ) : ztol;
+ const double margin = std::max( intp ? ( 1 - ztol ) : ztol , f_eps_cut );
 
  // stage 1, a primal heuristic: the small core of the (up to) 32 least
  // efficient items of the break solution and the 32 most efficient of the
@@ -734,12 +858,35 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
   { cw[ i - s0 ] = key[ i ].w; cp[ i - s0 ] = key[ i ].p; }
  // (on a budget of 4 m states: on the hardest instances even this small
  // core is hard, and then its best solution found is taken)
+ // (exact, whatever the error and the cutoffs of the solve: they are of
+ // the stage 2, which is the proof)
  std::vector< char > cin;
  const long cap0 = f_state_cap;
+ const double ecut0 = f_eps_cut , esig0 = f_eps_sig , scut0 = f_sol_cut;
  f_state_cap = 4 * long( m );
+ f_eps_cut = f_eps_sig = 0;
+ f_sol_cut = Inf< double >();
+ std::size_t c0 = v_cand.size();
  const double z1 = offp + core_enumerate_full( cw , cp , C - offw , cin ,
                                                - Inf< double >() , relx );
  f_state_cap = cap0;
+ f_eps_cut = ecut0;
+ f_eps_sig = esig0;
+ f_sol_cut = scut0;
+ // the packings met there, and the stage-1 solution, on the input indices
+ // [see intMaxSol]
+ if( f_collect ) {
+  if( z1 > - Inf< double >() )
+   v_cand.push_back( cin );
+  for( std::size_t c = c0 ; c < v_cand.size() ; ++c ) {
+   std::vector< char > x( m , 0 );
+   for( int i = 0 ; i < s0 ; ++i )
+    x[ key[ i ].i ] = 1;
+   for( int i = s0 ; i < s1 ; ++i )
+    x[ key[ i ].i ] = v_cand[ c ][ i - s0 ];
+   v_cand[ c ].swap( x );
+   }
+  }
  // the stage-1 solution, on the input indices: the answer if nothing better
  auto stage1 = [ & ]( void ) -> double {
   if( z1 <= lb )
@@ -751,7 +898,17 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
    in[ key[ i ].i ] = cin[ i - s0 ];
   return( z1 );
   };
- const double z0 = std::max( z1 , lb );
+ // (with integer profits an improving solution beats the floor of lb by
+ // at least 1, which margin asks for)
+ const double z0 = std::max( z1 , ( intp && ( lb > - Inf< double >() ) )
+                                  ? std::floor( lb ) : lb );
+
+ // the solution cutoff reached by the stage-1 solution, which is not
+ // proven optimal by the Dantzig bound
+ if( ( z1 >= f_sol_cut ) && ( z1 > lb ) && ( z1 < base - ztol ) ) {
+  f_cut_hit = true;
+  return( stage1() );
+  }
 
  // stage 2, the fixed core: the stage-1 solution is feasible for the
  // problem restricted to any core containing the small one, so the core
@@ -789,8 +946,20 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
  for( int k = 0 ; k < mc ; ++k )
   { cw[ k ] = key[ core[ k ] ].w; cp[ k ] = key[ core[ k ] ].p; }
  std::vector< char > fin;
+ c0 = v_cand.size();
+ f_sol_cut -= offp;
  const double zc = core_enumerate_full( cw , cp , C - offw , fin , z0 - offp ,
                                         relx );
+ f_sol_cut = scut0;
+ if( f_collect )              // the packings met, on the input indices
+  for( std::size_t c = c0 ; c < v_cand.size() ; ++c ) {
+   std::vector< char > x( m , 0 );
+   for( int i = 0 ; i < b ; ++i )
+    x[ key[ i ].i ] = 1;
+   for( int k = 0 ; k < mc ; ++k )
+    x[ key[ core[ k ] ].i ] = v_cand[ c ][ k ];
+   v_cand[ c ].swap( x );
+   }
  if( zc == - Inf< double >() )
   return( stage1() );
  in.assign( m , 0 );
@@ -1014,7 +1183,17 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
   ptot = std::min( ptot ,
                    double( C ) * std::abs( p[ 0 ] ) / double( w[ 0 ] ) );
  const double ztol = 1e-12 * std::max( 1.0 , ptot );
- const double zmargin = intp ? ( double( gp ) - ztol ) : ztol;
+ // the error of the solve widens the cuts [see intEpsDomination]: a state
+ // is cut when its bound is below z + max( margin , epsc ), and so is an
+ // item by the reduction; the merge removes a state within sig of the last
+ // one kept, adding sig to f_slack once per merge with a removal
+ const double epsc = relx ? 0 : f_eps_cut;
+ const double sig = ( relx || ( mE == 0 ) ) ? 0
+                    : f_eps_sig / double( mE );
+ const double zmargin = std::max( intp ? ( double( gp ) - ztol ) : ztol ,
+                                  epsc );
+ const double ztop = std::max( 1e-9 , epsc );   // the ceiling stop
+ const double solcut = relx ? Inf< double >() : f_sol_cut;
  auto snap = [ intp , gp ]( double ub ) -> double {
   return( ( intp && ( gp > 1 ) )
           ? floor_safe( ub / double( gp ) ) * double( gp ) : ub );
@@ -1073,7 +1252,11 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
   if( selE[ u ] )
    ++best_in[ uitem( u ) ];
  bool beat = ( z0 > lb );
- double z = std::max( z0 , lb );
+ // (with integer profits an improving solution is a multiple of gp, hence
+ // it beats the largest one not above lb by at least gp)
+ double z = std::max( z0 , ( intp && ( lb > - Inf< double >() ) )
+                           ? std::floor( lb / double( gp ) ) * double( gp )
+                           : lb );
 #if CORE_STATS
  const double cs_z0 = z;
  std::size_t cs_zstep = 0 , cs_zimp = 0;   // last improvement, improvements
@@ -1126,6 +1309,39 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
  std::vector< long > step_mult( 1 , 0 );
  std::size_t nstates = 1;      // states of all the stored steps
 
+ // the packing of the copy counts cnt on the input indices, walking the
+ // multiplicity-reduction chain: each level keeps own units first, with the
+ // parity adjusted so that the ( 2w , 2p ) child receives an integral count
+ auto unfold = [ & ]( const std::vector< long > & cnt ,
+                      std::vector< char > & out ) {
+  out.assign( m , 0 );
+  for( int j = 0 ; j < mA ; ++j ) {
+   int r = regIdx[ j ];
+   long c = cnt[ j ];
+   while( ( r >= 0 ) && ( c > 0 ) ) {
+    const Agg & a = reg[ r ];
+    long take = std::min( c , long( a.mcount ) );
+    if( ( c - take ) % 2 )
+     --take;
+    for( long k = 0 ; k < take ; ++k )
+     out[ byk[ a.mstart + k ] ] = 1;
+    c = ( c - take ) / 2;
+    r = a.child;
+    }
+   }
+  };
+
+ // the packings met, the last 2 intMaxSol at most [see intMaxSol]
+ const bool collect = f_collect && ( ! relx );
+ const std::size_t cand0 = v_cand.size();
+ auto keep_packing = [ & ]( void ) {
+  v_cand.emplace_back();
+  unfold( best_in , v_cand.back() );
+  const std::size_t k = std::size_t( std::max( f_max_sol , 1 ) );
+  if( v_cand.size() - cand0 > 2 * k )
+   v_cand.erase( v_cand.begin() + cand0 , v_cand.begin() + cand0 + k );
+  };
+
  // record an improving incumbent: rebuild the achieving per-item copy counts
  // by walking the parent chain through the (already final) earlier steps. The
  // state is given as ( pos , item / delta , nx extra unit toggles in xs )
@@ -1135,6 +1351,8 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
  // +( j + 1 ) adds one copy of item j, -( j + 1 ) drops one
  auto record_incumbent = [ & ]( double psum , int pos , int item , long delta ,
                                 const int * xs , int nx ) {
+  if( collect )                // the one it replaces
+   keep_packing();
   z = psum;
   beat = true;
   CSTAT( ( cs_zstep = nstates , ++cs_zimp ) );
@@ -1274,7 +1492,8 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     if( ( w[ j ] <= w[ i ] ) && ( p[ j ] >= p[ i ] ) )
      { domfix[ j ] = 1; fix_item( j , false ); }
   };
- while( ( ( s >= 0 ) || ( t < mA ) ) && ( z < dantzig - 1e-9 ) && ! dead ) {
+ while( ( ( s >= 0 ) || ( t < mA ) ) && ( z < dantzig - ztop ) &&
+        ( z < solcut ) && ! dead ) {
 
   // pick the next item to expand, alternating right / left; its copies still
   // on the break side are the batch budget of the inner loop below
@@ -1473,75 +1692,104 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     };
    int newStates = 0;
    bool improved = false;
+   double lastp = - Inf< double >();   // the profit of the last state kept
+   bool removed = false;               // a state within sig of it removed
 
    int ia = 0 , ib = 0;
    CSTAT( ( ++cs_merge , cs_cand += 2 * std::size_t( np ) ) );
-   // one candidate, by ascending weight: false once one is too heavy to be
-   // brought back under the capacity by the left items still to drop (then
-   // so are all the others)
-   const auto take = [ & ]( long nw , PT npp , int par , unsigned took ,
-                            std::uint64_t pmask ) -> void {
-    if( npp <= frontier )       // Pareto-dominated (weight already >=)
-     return;
-    frontier = npp;
+   // the merge, compiled apart for the error of intEpsDomination (EPS) so
+   // that the exact one pays nothing for it
+   const auto merge = [ & ]( auto EPS ) {
+    // one candidate, by ascending weight: false once one is too heavy to be
+    // brought back under the capacity by the left items still to drop (then
+    // so are all the others)
+    const auto take = [ & ]( long nw , PT npp , int par , unsigned took ,
+                             std::uint64_t pmask ) -> void {
+     if( npp <= frontier )       // Pareto-dominated (weight already >=)
+      return;
+     frontier = npp;
 
-    // update the incumbent from feasible states, recording the achieving
-    // solution now (the state may be bound-pruned right after); with
-    // integer profits a feasible improving state beats z by a whole g_p,
-    // so its bound passes the threshold and it is enough to look among the
-    // surviving states, in integers
-    const auto improve = [ & ]( void ) {
-     record_incumbent( double( npp ) , par , it , took ? dmul : 0 , nullptr ,
-                       0 );
-     improved = true;
-     zthr = z + zmargin;
-     if constexpr( std::is_integral_v< PT > )
-      zst = PT( std::floor( z ) );
-     };
-    if constexpr( ! std::is_integral_v< PT > )
-     if( ( nw <= Ceff ) && ( double( npp ) > z ) )
-      improve();
-
-    if( survives_m( nw , double( npp ) ) ) {
-     if constexpr( std::is_integral_v< PT > )
-      if( ( nw <= Ceff ) && ( npp > zst ) )
+     // update the incumbent from feasible states, recording the achieving
+     // solution now (the state may be bound-pruned right after); with
+     // integer profits a feasible improving state beats z by a whole g_p,
+     // so its bound passes the threshold and it is enough to look among the
+     // surviving states, in integers
+     const auto improve = [ & ]( void ) {
+      record_incumbent( double( npp ) , par , it , took ? dmul : 0 , nullptr ,
+                        0 );
+      improved = true;
+      zthr = z + zmargin;
+      if constexpr( std::is_integral_v< PT > )
+       zst = PT( std::floor( z ) );
+      };
+     // (with the cuts widened, an improving state may be cut, and with
+     // integer profits too it is looked for among all of them)
+     if constexpr( ! std::is_integral_v< PT > ) {
+      if( ( nw <= Ceff ) && ( double( npp ) > z ) )
        improve();
-     cur[ nc++ ] = WP{ nw , npp , ( pmask & keep_mask ) |
-                                  ( std::uint64_t( took ) << bit ) };
-     newStates += int( took );
-     }
-    };
+      }
+     else
+      if constexpr( decltype( EPS )::value )
+       if( ( epsc > 0 ) && ( nw <= Ceff ) && ( npp > zst ) )
+        improve();
 
-   // both streams, then the rest of either, with no index check in the loop;
-   // the candidates come by ascending weight, so once one is too heavy to be
-   // brought back under the capacity by the left items still to drop, so
-   // are all the others: the merge stops there
-   [ & ]( void ) {
-    while( ( ia < np ) && ( ib < np ) ) {
-     const WP & a = prev[ ia ];
-     const WP & b = prev[ ib ];
-     const long wb = b.wsum + dw;
-     const PT   pb = b.psum + dp;
-     if( ( wb < a.wsum ) || ( ( wb == a.wsum ) && ( pb > a.psum ) ) ) {
-      if( wb > wdead )
+     // eps-dominance: not more than sig above the last state kept, lighter
+     if constexpr( decltype( EPS )::value )
+      if( ( sig > 0 ) && ( double( npp ) <= lastp + sig ) &&
+          ! ( ( nw <= Ceff ) && ( double( npp ) >= z ) ) ) {
+       removed = true;
        return;
-      take( wb , pb , ib , 1 , b.mask );
-      ++ib;
+       }
+
+     if( survives_m( nw , double( npp ) ) ) {
+      if constexpr( std::is_integral_v< PT > )
+       if( ( nw <= Ceff ) && ( npp > zst ) )
+        improve();
+      cur[ nc++ ] = WP{ nw , npp , ( pmask & keep_mask ) |
+                                   ( std::uint64_t( took ) << bit ) };
+      newStates += int( took );
+      if constexpr( decltype( EPS )::value )
+       lastp = double( npp );
       }
-     else {
-      if( a.wsum > wdead )
-       return;
-      take( a.wsum , a.psum , ia , 0 , a.mask );
-      ++ia;
+     };
+
+    // both streams, then the rest of either, with no index check in the loop;
+    // the candidates come by ascending weight, so once one is too heavy to be
+    // brought back under the capacity by the left items still to drop, so
+    // are all the others: the merge stops there
+    [ & ]( void ) {
+     while( ( ia < np ) && ( ib < np ) ) {
+      const WP & a = prev[ ia ];
+      const WP & b = prev[ ib ];
+      const long wb = b.wsum + dw;
+      const PT   pb = b.psum + dp;
+      if( ( wb < a.wsum ) || ( ( wb == a.wsum ) && ( pb > a.psum ) ) ) {
+       if( wb > wdead )
+        return;
+       take( wb , pb , ib , 1 , b.mask );
+       ++ib;
+       }
+      else {
+       if( a.wsum > wdead )
+        return;
+       take( a.wsum , a.psum , ia , 0 , a.mask );
+       ++ia;
+       }
       }
-     }
-    for( ; ( ia < np ) && ( prev[ ia ].wsum <= wdead ) ; ++ia )
-     take( prev[ ia ].wsum , prev[ ia ].psum , ia , 0 , prev[ ia ].mask );
-    for( ; ( ib < np ) && ( prev[ ib ].wsum + dw <= wdead ) ; ++ib )
-     take( prev[ ib ].wsum + dw , prev[ ib ].psum + dp , ib , 1 ,
-           prev[ ib ].mask );
-    }();
+     for( ; ( ia < np ) && ( prev[ ia ].wsum <= wdead ) ; ++ia )
+      take( prev[ ia ].wsum , prev[ ia ].psum , ia , 0 , prev[ ia ].mask );
+     for( ; ( ib < np ) && ( prev[ ib ].wsum + dw <= wdead ) ; ++ib )
+      take( prev[ ib ].wsum + dw , prev[ ib ].psum + dp , ib , 1 ,
+            prev[ ib ].mask );
+     }();
+   };
+   if( ( epsc > 0 ) || ( sig > 0 ) )
+    merge( std::true_type() );
+   else
+    merge( std::false_type() );
    cur.resize( nc );
+   if( removed )
+    f_slack += sig;
 
    bool grown;
    if( newStates ) {
@@ -1801,6 +2049,8 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     std::fill( selE.begin() , selE.end() , 0 );
     const double su = surrogate_solve( wE , pE , mE , bE , Ceff , z , selE );
     if( z > zb4 ) {            // improved: fold the unit selection to counts
+     if( collect )             // the incumbent it replaces
+      keep_packing();
      beat = true;
      std::fill( best_in.begin() , best_in.end() , 0 );
      for( int u = 0 ; u < mE ; ++u )
@@ -1852,26 +2102,19 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
   }
 #endif
 
- if( ! beat )                  // nothing strictly above the caller's lb
-  return( - Inf< double >() );
+ // stopped at the solution cutoff, the optimum not proven
+ if( ( z >= solcut ) && ( z < dantzig - ztop ) && ( ! dead ) &&
+     ( ( s >= 0 ) || ( t < mA ) ) )
+  f_cut_hit = true;
 
- // unfold the per-item copy counts onto the original input units, walking the
- // multiplicity-reduction chain: each level keeps own units first, with the
- // parity adjusted so that the ( 2w , 2p ) child receives an integral count
- for( int j = 0 ; j < mA ; ++j ) {
-  int r = regIdx[ j ];
-  long c = best_in[ j ];
-  while( ( r >= 0 ) && ( c > 0 ) ) {
-   const Agg & a = reg[ r ];
-   long take = std::min( c , long( a.mcount ) );
-   if( ( c - take ) % 2 )
-    --take;
-   for( long k = 0 ; k < take ; ++k )
-    in[ byk[ a.mstart + k ] ] = 1;
-   c = ( c - take ) / 2;
-   r = a.child;
-   }
+ if( ! beat ) {                // nothing strictly above the caller's lb
+  if( collect )                // but a packing nonetheless
+   keep_packing();
+  return( - Inf< double >() );
   }
+
+ // the per-item copy counts onto the original input units
+ unfold( best_in , in );
  return( z );
  }
 
@@ -2375,7 +2618,7 @@ void CoreDPBinaryKnapsackSolver::get_var_solution( Configuration * solc )
    "first" ) );
 
  auto BKB = static_cast< BinaryKnapsackBlock * >( f_Block );
- BKB->set_x( f_x.begin() );
+ BKB->set_x( current_x().begin() );
  }
 
 /*--------------------------------------------------------------------------*/

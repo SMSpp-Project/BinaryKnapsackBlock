@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `BinaryKnapsackSolver` reads `intMaxSol` and keeps a pool of solutions,
+  which `new_var_solution()` moves through: `get_var_solution()`,
+  `get_Solution()`, `get_var_value()` and the bound on the side of the
+  solutions then give the current one; the solutions of the last pool that
+  are still feasible after the changes of the data are priced again and
+  offered to the next one. `CoreDPBinaryKnapsackSolver` fills it, in the
+  pure 0-1 case, with the packings that the solve meets (each incumbent
+  replaced, the solution of the small core of `intLazyCore`, the previous
+  solution repaired): the first is optimal, the others feasible, distinct
+  and by non-increasing value, and the run is the same as with
+  `intMaxSol` 1, the default
+
+- `CoreDPBinaryKnapsackSolver` has the parameters `intUseCutOff` (default
+  0): bit 0 floors the incumbent at the cutoff on the side of the bounds
+  and returns `kCutOff` when no solution beats it, bit 1 stops the
+  enumeration when the incumbent reaches the cutoff on the side of the
+  solutions; `COMBOBinaryKnapsackSolver` and `RECORDBinaryKnapsackSolver`
+  apply bit 0. And `dblDomEps`, `dblDomAcc` (default 0) and
+  `intEpsDomination` (default 0), with the names and the meaning of the
+  dynamic programs of `UCBlock`: an error that the solve may make, spent
+  widening the cuts of the enumeration (0) or half of it in an
+  eps-dominance of the merge (1), which `get_ub()` - `get_lb()` reports.
+  With all of them at their default the run is the one before
+
 - `tools/install_record.sh`, which checks out the sources of RECORD (its
   `source/` directory), at the commit that the release tarball of SMS++
   carries (`--version` another one, RECORD having no release), under
@@ -176,6 +200,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Change in place, building the undo Change only when it is asked for
 
 ### Fixed
+
+- the core enumeration of `CoreDPBinaryKnapsackSolver` with integer
+  profits floors the value to beat at a multiple of their gcd before asking
+  an improving solution to beat it by the gcd: a floor that was not on that
+  grid, which the fixed core of `intLazyCore` can pass, cut solutions that
+  beat it by less
 
 - `CoreDPBinaryKnapsackSolver` and `GreedyRelaxationBinaryKnapsackSolver`
   keep in view the `get_int_par()` by name, which the one by index they

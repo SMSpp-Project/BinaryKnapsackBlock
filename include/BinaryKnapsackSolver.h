@@ -124,9 +124,56 @@ class BinaryKnapsackSolver : public virtual Solver {
  void set_Block( Block * block ) override;
 
 /*--------------------------------------------------------------------------*/
+
+ using Solver::set_par;  // keep the other set_par() visible
+ using Solver::get_int_par;
+
+ /// set intMaxSol, the most solutions a compute() reports
+ /** intMaxSol [1]: the size of the pool of the solutions that a
+  * compute() reports [see new_var_solution()]; a value up to 1 means the
+  * optimal one only. Which other solutions enter the pool is up to the
+  * derived Solver, which may also leave it with the optimal one only;
+  * every other parameter goes to Solver. */
+
+ void set_par( idx_type par , int value ) override {
+  if( par == intMaxSol )
+   f_max_sol = value;
+  else
+   Solver::set_par( par , value );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ [[nodiscard]] int get_int_par( idx_type par ) const override {
+  if( par == intMaxSol )
+   return( f_max_sol );
+  return( Solver::get_int_par( par ) );
+  }
+
+/*--------------------------------------------------------------------------*/
 /*--------------------- METHODS FOR READING THE SOLUTION -------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// move to the next solution of the pool, if any
+ /** After a compute(), the first get_var_solution() writes the optimal
+  * solution; each call to new_var_solution() that returns true moves to
+  * the next solution of the pool [see intMaxSol], which
+  * get_var_solution(), get_Solution() and get_var_value() then give, and
+  * so does the bound on the side of the solutions (get_lb() for a
+  * maximization, get_ub() for a minimization), as Solver.h asks; the
+  * bound on the other side stays at that of the run. The solutions of the
+  * pool are feasible, distinct, and come by non-increasing value, the
+  * optimal one excluded; the next compute() starts again from the optimal
+  * one. */
+
+ [[nodiscard]] bool new_var_solution( void ) override {
+  if( f_pool_cur + 1 >= v_pool.size() )
+   return( false );
+  ++f_pool_cur;
+  return( true );
+  }
+
+/*--------------------------------------------------------------------------*/
  /// returns the current solution as a BinaryKnapsackSolution
  /** Returns the current solution as a BinaryKnapsackSolution [see
   * BinaryKnapsackBlock.h], built out of the data structures of the Solver
@@ -142,10 +189,11 @@ class BinaryKnapsackSolver : public virtual Solver {
 
  [[nodiscard]] Solution * get_Solution( Configuration * solc = nullptr )
   override {
-  if( f_x.empty() )
+  const auto & x = current_x();
+  if( x.empty() )
    return( nullptr );
 
-  return( new BinaryKnapsackSolution( std::vector< double >( f_x ) ) );
+  return( new BinaryKnapsackSolution( std::vector< double >( x ) ) );
   }
 
 /*--------------------------------------------------------------------------*/
@@ -357,6 +405,44 @@ class BinaryKnapsackSolver : public virtual Solver {
   }
 
 /*--------------------------------------------------------------------------*/
+ /// the solution the cursor of the pool is on [see new_var_solution()]
+
+ const std::vector< double > & current_x( void ) const {
+  return( f_pool_cur ? v_pool[ f_pool_cur ] : f_x );
+  }
+
+/*--------------------------------------------------------------------------*/
+ /// the value of a 0-1 solution over all the items, if feasible
+ /** Returns \f$ \sum_i p_i x_i \f$ in the maximization sense, with the
+  * current data of the mirror, if \p x has an entry per item, each 0 or 1,
+  * agrees with the fixings and fits the capacity, and - Inf otherwise. */
+
+ double pool_value( const std::vector< double > & x ) const;
+
+/*--------------------------------------------------------------------------*/
+ /// start the pool of a compute() [see intMaxSol]
+ /** Empties the pool and puts the cursor on the optimal solution; with
+  * intMaxSol > 1, the solutions of the pool of the last compute() that
+  * are still feasible for the current data are moved to v_pool_prev, with
+  * their value for these data [see pool_value()], so that they can be
+  * offered to the new pool. */
+
+ void pool_restart( void );
+
+/*--------------------------------------------------------------------------*/
+ /// fill the pool of a compute() [see intMaxSol]
+ /** The pool is made of f_x, of value \p best (maximization sense), and of
+  * the best intMaxSol - 1 solutions of \p cand that are distinct from it
+  * and from one another, by non-increasing value. A candidate better than
+  * \p best by more than a relative 1e-9, which can only happen if the
+  * solution of the derived Solver is not optimal, is put first and written
+  * in f_x; its value is then returned, \p best otherwise. */
+
+ double pool_build( std::vector< std::pair< double ,
+                                            std::vector< double > > > & cand ,
+                    double best );
+
+/*--------------------------------------------------------------------------*/
 /*---------------------------- PROTECTED FIELDS ----------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -444,6 +530,17 @@ class BinaryKnapsackSolver : public virtual Solver {
                                       ///< fixed / pre-fixed entries set by
                                       ///< normalize_instance(), core ones by
                                       ///< the derived Solver
+
+ /* pool of the solutions [see intMaxSol] - - - - - - - - - - - - - - - - - */
+
+ int f_max_sol = 1;                   ///< the intMaxSol parameter
+ std::vector< std::vector< double > > v_pool;  ///< the solutions of the
+                                      ///< last compute(), the optimal first
+ std::vector< double > v_pool_val;    ///< their values (maximization sense)
+ std::size_t f_pool_cur = 0;          ///< the solution the cursor is on
+ std::vector< std::pair< double , std::vector< double > > > v_pool_prev;
+                                      ///< the pool of the compute() before,
+                                      ///< still feasible, priced again
 
 /*--------------------------------------------------------------------------*/
 /*----------------------- PRIVATE PART OF THE CLASS ------------------------*/
