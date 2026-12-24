@@ -77,6 +77,7 @@ void DPBinaryKnapsackSolver::set_Block( Block * block ) {
 
  Solver::set_Block( block );  // attach to the new Block
 
+ f_reload = false;            // the reload is done right here
  load();                      // load Binary Knapsack instance
  }
 
@@ -90,7 +91,13 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  lock();                     // lock the mutex
 
  // Process modifications and compute the first item to process (start_item)
- process_outstanding_Modification();
+ try {
+  process_outstanding_Modification();
+  }
+ catch( ... ) {              // the mutex is not left locked
+  unlock();
+  throw;
+  }
 
  // a solve with intBoundPrune stores no column of the full table, hence
  // the next one cannot restart from one
@@ -748,10 +755,12 @@ void DPBinaryKnapsackSolver::add_Modification( sp_Mod & mod ) {
  // try to acquire lock, spin on failure
  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
 
- // if NBModification, reload BinaryKnapsack instance and clear modifications
- if( const auto tmod = std::dynamic_pointer_cast< NBModification >( mod ) ) {
-  load();                   
+ // if NBModification, clear the modifications and have the instance
+ // reloaded by the next compute(): the Block is not read here, where the
+ // spin is held and whoever has changed the Block may still be owning it
+ if( std::dynamic_pointer_cast< NBModification >( mod ) ) {
   v_mod.clear();
+  f_reload = true;
   }
  else
   v_mod.push_back( mod );
@@ -879,7 +888,30 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
 
  v_mod.clear();
 
+ const bool reload = f_reload;
+ f_reload = false;
+
  f_mod_lock.clear( std::memory_order_release );  // release lock
+
+ // reload the instance after an NBModification - - - - - - - - - - - - - - -
+ // load() reads the current value of everything and restarts from the
+ // first item, hence the Modification queued after the NBModification have
+ // nothing to add (start_item is then computed as for any other change); if
+ // it throws, the reload is still to be done at the next call
+
+ if( reload ) {
+  try {
+   load();
+   }
+  catch( ... ) {
+   while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+   f_reload = true;
+   f_mod_lock.clear( std::memory_order_release );
+   throw;
+   }
+
+  v_mod_tmp.clear();
+  }
 
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 

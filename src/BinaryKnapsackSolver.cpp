@@ -51,6 +51,10 @@ void BinaryKnapsackSolver::set_Block( Block * block )
 
  Solver::set_Block( block );  // attach to the new Block
 
+ f_reload = false;            // the reload is done right here
+ f_changed = true;
+ f_pending.store( true , std::memory_order_release );
+
  load();                      // load the raw mirror of the instance
  }
 
@@ -66,10 +70,12 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
  // try to acquire lock, spin on failure
  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
 
- // if NBModification, reload the raw mirror and clear the queue
+ // if NBModification, clear the queue and have the raw mirror reloaded
+ // by the next update_instance(): the Block is not read here, where the
+ // spin is held and whoever has changed the Block may still be owning it
  if( std::dynamic_pointer_cast< NBModification >( mod ) ) {
-  load();
   v_mod.clear();
+  f_reload = true;
   }
  else
   v_mod.push_back( mod );
@@ -91,11 +97,33 @@ bool BinaryKnapsackSolver::drain_Modification( void )
 
  v_mod_tmp.splice( v_mod_tmp.end() , v_mod );
 
- bool changed = f_changed || ( ! v_mod_tmp.empty() );
+ const bool reload = f_reload;
+ bool changed = reload || f_changed || ( ! v_mod_tmp.empty() );
  f_changed = false;
+ f_reload = false;
  f_pending.store( false , std::memory_order_release );
 
  f_mod_lock.clear( std::memory_order_release );  // release lock
+
+ // reload the raw mirror after an NBModification - - - - - - - - - - - - - -
+ // load() reads the current value of everything, hence the Modification
+ // queued after the NBModification have nothing to add; if it throws, the
+ // reload is still to be done at the next call
+
+ if( reload ) {
+  try {
+   load();
+   }
+  catch( ... ) {
+   while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+   f_reload = true;
+   f_pending.store( true , std::memory_order_release );
+   f_mod_lock.clear( std::memory_order_release );
+   throw;
+   }
+
+  return( true );
+  }
 
  // apply the changes to the raw mirror - - - - - - - - - - - - - - - - - - -
  // the mirror is raw (original signs and sense) and each change re-reads the
@@ -181,7 +209,7 @@ bool BinaryKnapsackSolver::pending_changes( void )
  // try to acquire lock, spin on failure
  while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
 
- const bool pending = f_changed || ( ! v_mod.empty() );
+ const bool pending = f_changed || f_reload || ( ! v_mod.empty() );
 
  f_mod_lock.clear( std::memory_order_release );  // release lock
 
@@ -584,8 +612,6 @@ void BinaryKnapsackSolver::drop_fixing_queue( void )
 
 void BinaryKnapsackSolver::load( void )
 {
- f_changed = true;
- f_pending.store( true , std::memory_order_release );
  f_ord_valid = false;
  f_norm_valid = false;
  v_fix_queue.clear();

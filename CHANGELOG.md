@@ -177,6 +177,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BinaryKnapsackSolver` and `DPBinaryKnapsackSolver` reload the
+  `BinaryKnapsackBlock` after an `NBModification` at the next `compute()`
+  instead of in `add_Modification()`, which read-locked the Block with the
+  spin on the queue held: whoever had loaded the Block still owned it, so
+  the read-lock failed, the exception left the spin held and the next
+  `compute()` spun forever; a reload that throws is tried again at the next
+  `compute()`, and `DPBinaryKnapsackSolver::compute()` unlocks its mutex
+  when processing the Modification throws
+
 - `CoreDPBinaryKnapsackSolver` and `GreedyRelaxationBinaryKnapsackSolver`
   keep in view the `get_int_par()` by name, which the one by index they
   redefine hid when the class is the static type of the call;

@@ -160,10 +160,12 @@ class BinaryKnapsackSolver : public virtual Solver {
 /*--------------------------------------------------------------------------*/
 
  /// react to a Modification
- /** An NBModification (the Block has been entirely re-loaded) triggers an
-  * immediate reload of the raw mirror and clears the queue; any other
-  * Modification is queued, to be applied to the mirror by update_instance()
-  * at the next compute(). */
+ /** An NBModification (the Block has been entirely re-loaded) clears the
+  * queue and has the raw mirror reloaded by update_instance() at the next
+  * compute(), not here: the Block is not read while the Modification is
+  * being issued, when whoever has changed it may still own its lock. Any
+  * other Modification is queued, to be applied to the mirror by
+  * update_instance() at the next compute(). */
 
  void add_Modification( sp_Mod & mod ) override;
 
@@ -204,8 +206,9 @@ class BinaryKnapsackSolver : public virtual Solver {
 
  /// apply the queued Modification to the raw mirror
  /** Drains the Modification queue applying each change to the raw mirror in
-  * place (no lock on the Block is ever taken). Returns true if anything in
-  * the instance changed since the last call - including a reload due to an
+  * place (no lock on the Block is taken, save by the reload that follows an
+  * NBModification, which read-locks it). Returns true if anything in the
+  * instance changed since the last call - including a reload due to an
   * NBModification or set_Block() - in which case the caller must rebuild
   * whatever it derives from the mirror (normalize_instance() first). */
 
@@ -478,6 +481,10 @@ class BinaryKnapsackSolver : public virtual Solver {
 
  bool f_changed;   ///< the mirror changed since the last update_instance()
 
+ /// an NBModification has come, and the mirror is to be reloaded by the
+ /// next update_instance(); guarded by f_mod_lock
+ bool f_reload = false;
+
  /// whether f_changed or a queued Modification may be there, read with no
  /// lock by update_instance(), which nearly always finds neither
  std::atomic< bool > f_pending{ true };
@@ -502,7 +509,7 @@ inline bool BinaryKnapsackSolver::update_instance( void )
  while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
   ;
 
- if( ( ! f_changed ) && v_mod.empty() ) {
+ if( ( ! f_changed ) && ( ! f_reload ) && v_mod.empty() ) {
   f_mod_lock.clear( std::memory_order_release );  // release lock
   return( false );
   }
