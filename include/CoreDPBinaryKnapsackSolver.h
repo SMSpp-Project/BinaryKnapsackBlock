@@ -336,15 +336,19 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
   *   \f$ the margin of an improving solution (the gcd of the profits, if
   *   integer), and the enumeration stops when \f$ z \f$ is within
   *   \f$ \varepsilon \f$ of the ceiling: every subtree so cut is worth
-  *   less than \f$ z + \varepsilon \f$, hence \f$ z^* < z +
-  *   \varepsilon \f$. 1: the cuts use \f$ \varepsilon / 2 \f$, and in
-  *   the merge by weight a state is also removed when its profit is not
-  *   larger than that of the last state kept plus \f$ \sigma =
-  *   \varepsilon / ( 2 n ) \f$, \f$ n \f$ the units of the core: the
-  *   kept state dominates it within \f$ \sigma \f$, and each merge with a
-  *   removal adds \f$ \sigma \f$ to the error, at most \f$ \varepsilon
-  *   / 2 \f$ in all. In both cases get_ub() - get_lb() is the error so
-  *   accounted, and compute() returns kOK. */
+  *   at most its bound \f$ B < z + \varepsilon \f$, hence \f$ z^* \leq
+  *   \max\{ z , \bar{B} \} \f$, \f$ \bar{B} \f$ the largest bound
+  *   cut only by the widening (i.e., not below \f$ z + \delta \f$), and
+  *   the error is \f$ \max\{ \bar{B} - z , 0 \} < \varepsilon \f$.
+  *   1: the cuts use \f$ \varepsilon / 2 \f$, and in the merge by weight
+  *   a state is also removed when its profit is not larger than that of
+  *   the last state kept plus \f$ \sigma = \varepsilon / ( 2 n ) \f$,
+  *   \f$ n \f$ the units of the core: the kept state dominates it within
+  *   the excess \f$ e \leq \sigma \f$ of its profit, and each merge adds
+  *   the largest such \f$ e \f$ to the error, at most \f$ \varepsilon /
+  *   2 \f$ in all. In both cases get_ub() - get_lb() is the error so
+  *   measured, which is small when the widening cuts little even if
+  *   \f$ \varepsilon \f$ is large, and compute() returns kOK. */
 
  void set_par( idx_type par , int value ) override {
   if( ( par >= intReopt ) && ( par < intLastCDPBKSlvPar ) )
@@ -727,9 +731,10 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
  /** core_enumerate_full() calls it with PT = long when all the profits are
   * integers (and their sum is exactly representable as a double), so that
   * the per-state arithmetic of the enumeration is integer, with PT = double
-  * otherwise. */
+  * otherwise; with EXT the error, the solution cutoff and the pool of
+  * intMaxSol are handled, which costs nothing to the engine without. */
 
- template< class PT >
+ template< class PT , bool EXT >
  double core_enumerate_engine( const std::vector< long > & iw ,
                                const std::vector< double > & ip , long C ,
                                std::vector< char > & in , double lb ,
@@ -807,7 +812,13 @@ class CoreDPBinaryKnapsackSolver : public BinaryKnapsackSolver {
  double f_eps_sig = 0;            ///< the error the eps-dominance may make
                                   ///< over all the merges [see
                                   ///< intEpsDomination]
- double f_slack = 0;              ///< the error it has made
+ double f_slack = 0;              ///< the error the eps-dominance has made
+ double f_cutmax = - Inf< double >();  ///< the largest bound cut only by
+                                  ///< the widening, in the frame of
+                                  ///< solve_integer_core()
+ double f_frame_off = 0;          ///< the profit fixed outside the call
+                                  ///< under way, which takes its bounds
+                                  ///< to that frame
  double f_sol_cut = Inf< double >();  ///< the value that stops the
                                   ///< enumeration [see intUseCutOff]
  bool f_cut_hit = false;          ///< if the enumeration stopped there

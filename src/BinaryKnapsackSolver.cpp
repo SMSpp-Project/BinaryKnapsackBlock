@@ -198,10 +198,15 @@ void BinaryKnapsackSolver::normalize_instance( void )
  c_orig.reserve( f_N );  c_comp.reserve( f_N );
 
  f_x.assign( f_N , 0 );
- f_base = 0;
- f_Cd = f_Cap;
 
- if( f_relax_data ) {
+ // (the members read and summed in the loop are kept in locals, which the
+ // stores into the vectors cannot alias)
+ const bool sense = f_sense;
+ const bool rlx = f_relax_data;
+ double base = 0;
+ double Cd = f_Cap;
+
+ if( rlx ) {
   n_w.resize( f_N );
   n_p.resize( f_N );
   n_comp.resize( f_N );
@@ -217,12 +222,12 @@ void BinaryKnapsackSolver::normalize_instance( void )
  for( Index i = 0 ; i < f_N ; ++i ) {
 
   // normalise the profit to a maximisation problem
-  const double p = f_sense ? v_P[ i ] : - v_P[ i ];
+  const double p = sense ? v_P[ i ] : - v_P[ i ];
   const double w = v_W[ i ];
 
   // per-item normalized data for the cached efficiency order; for items
   // not entering the relaxation (n_in == 0) the values are immaterial
-  if( f_relax_data ) {
+  if( rlx ) {
    const bool cmp = ( w < 0 ) && ( p < 0 );
    n_w[ i ] = cmp ? -w : w;
    n_p[ i ] = cmp ? -p : p;
@@ -239,7 +244,7 @@ void BinaryKnapsackSolver::normalize_instance( void )
    continue;
    }
   if( v_fxd[ i ] == 2 ) {
-   f_x[ i ] = 1; f_base += p; f_Cd -= w;
+   f_x[ i ] = 1; base += p; Cd -= w;
    continue;
    }
 
@@ -247,11 +252,11 @@ void BinaryKnapsackSolver::normalize_instance( void )
   if( ( w >= 0 ) && ( p <= 0 ) )                 // never profitable: drop
    { f_x[ i ] = 0; continue; }
   if( ( w <= 0 ) && ( p >= 0 ) )                 // always taken: enlarges C
-   { f_x[ i ] = 1; f_base += p; f_Cd -= w; continue; }
+   { f_x[ i ] = 1; base += p; Cd -= w; continue; }
 
   if( ( w < 0 ) && ( p < 0 ) ) {                 // complement: tentatively
-   f_base += p; f_Cd -= w;                       //  take it, the core toggle
-   if( f_relax_data )                            //  undoes it ( x = 1 - y )
+   base += p; Cd -= w;                       //  take it, the core toggle
+   if( rlx )                                     //  undoes it ( x = 1 - y )
     n_in[ i ] = 1;
    if( v_I[ i ] )
     { c_w.push_back( -w ); c_p.push_back( -p );
@@ -263,7 +268,7 @@ void BinaryKnapsackSolver::normalize_instance( void )
    }
 
   // genuine free item with positive weight and profit
-  if( f_relax_data )
+  if( rlx )
    n_in[ i ] = 1;
   if( v_I[ i ] )
    { c_w.push_back( w ); c_p.push_back( p );
@@ -272,6 +277,8 @@ void BinaryKnapsackSolver::normalize_instance( void )
    { cc_w.push_back( w ); cc_p.push_back( p );
      cc_orig.push_back( i ); cc_comp.push_back( 0 ); }
   }
+ f_base = base;
+ f_Cd = Cd;
  f_norm_valid = true;
  f_fix_steps = 0;
  f_fr_valid = 0;  // n_in is written anew

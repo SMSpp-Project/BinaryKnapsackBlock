@@ -30,8 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `intEpsDomination` (default 0), with the names and the meaning of the
   dynamic programs of `UCBlock`: an error that the solve may make, spent
   widening the cuts of the enumeration (0) or half of it in an
-  eps-dominance of the merge (1), which `get_ub()` - `get_lb()` reports.
-  With all of them at their default the run is the one before
+  eps-dominance of the merge (1); `get_ub()` - `get_lb()` reports the
+  error actually made, i.e., how much the bounds cut only by the widening,
+  and the states removed only by the eps-dominance, could give more. With
+  all of them at their default the run is the one before, by an
+  enumeration compiled without them
 
 - `tools/install_record.sh`, which checks out the sources of RECORD (its
   `source/` directory), at the commit that the release tarball of SMS++

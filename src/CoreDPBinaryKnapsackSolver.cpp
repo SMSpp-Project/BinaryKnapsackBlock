@@ -342,6 +342,8 @@ double CoreDPBinaryKnapsackSolver::solve_integer_core(
  f_eps_cut = ( f_eps_dom == 1 ) ? eps / 2 : eps;
  f_eps_sig = ( f_eps_dom == 1 ) ? eps / 2 : 0;
  f_slack = 0;
+ f_cutmax = - Inf< double >();
+ f_frame_off = 0;
  f_sol_cut = cut_ceiling();
  const double L = cut_floor();
 
@@ -350,7 +352,11 @@ double CoreDPBinaryKnapsackSolver::solve_integer_core(
                                                  : - Inf< double >();
  const double lb = std::max( wlb , L );
  const double z = core_enumerate( v_w , v_p , f_C , in , lb , false );
- f_gap = ( eps > 0 ) ? f_eps_cut + f_slack : 0;
+ // the error made: what the bounds cut only by the widening could give
+ // more than the value proven, plus that of the eps-dominance
+ const double zref = ( z > - Inf< double >() ) ? z : lb;
+ f_gap = ( eps > 0 )
+         ? std::max( f_cutmax - zref , 0.0 ) + f_slack : 0;
  f_eps_cut = f_eps_sig = 0;
  f_sol_cut = Inf< double >();
 
@@ -918,16 +924,20 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
  // core is made of all the others and of the small core. A core larger than
  // half of the instance saves nothing: the whole of it is solved instead
  // (and as soon as this is clear), still floored at z0
+ std::vector< char > fin;
  std::vector< int > core;
  offw = 0;
  offp = 0;
+ const double margin0 = intp ? ( 1 - ztol ) : ztol;   // without the error
  for( int i = 0 ; i < m ; ++i ) {
   const double U = ( i < b ) ? base - key[ i ].p + double( key[ i ].w ) * eb
                              : base + key[ i ].p - double( key[ i ].w ) * eb;
+  if( ( U < z0 + margin ) && ( U >= z0 + margin0 ) &&
+      ( ! ( ( i >= s0 ) && ( i < s1 ) ) ) )   // fixed by the error only
+   f_cutmax = std::max( f_cutmax , U + f_frame_off );
   if( ( U >= z0 + margin ) || ( ( i >= s0 ) && ( i < s1 ) ) ) {
    core.push_back( i );
    if( 2 * core.size() > std::size_t( m ) ) {
-    std::vector< char > fin;
     const double zf = core_enumerate_full( iw , ip , C , fin , z0 , relx );
     if( zf == - Inf< double >() )
      return( stage1() );
@@ -945,11 +955,13 @@ double CoreDPBinaryKnapsackSolver::core_enumerate(
  cp.resize( mc );
  for( int k = 0 ; k < mc ; ++k )
   { cw[ k ] = key[ core[ k ] ].w; cp[ k ] = key[ core[ k ] ].p; }
- std::vector< char > fin;
+ fin.clear();
  c0 = v_cand.size();
  f_sol_cut -= offp;
+ f_frame_off += offp;
  const double zc = core_enumerate_full( cw , cp , C - offw , fin , z0 - offp ,
                                         relx );
+ f_frame_off -= offp;
  f_sol_cut = scut0;
  if( f_collect )              // the packings met, on the input indices
   for( std::size_t c = c0 ; c < v_cand.size() ; ++c ) {
@@ -985,14 +997,27 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_full(
   intp = ( ip[ i ] == std::floor( ip[ i ] ) );
   ps += std::abs( ip[ i ] );
   }
+ // the error, the solution cutoff and the pool have an engine of their
+ // own, so that the exact one pays nothing for them
+ const bool ext = ( ! relx ) && ( f_collect || ( f_eps_cut > 0 ) ||
+                                  ( f_eps_sig > 0 ) ||
+                                  ( f_sol_cut < Inf< double >() ) );
  if( intp && ( ps < 9e15 ) )
-  return( core_enumerate_engine< long >( iw , ip , C , in , lb , relx ) );
- return( core_enumerate_engine< double >( iw , ip , C , in , lb , relx ) );
+  return( ext
+          ? core_enumerate_engine< long , true >( iw , ip , C , in , lb ,
+                                                  relx )
+          : core_enumerate_engine< long , false >( iw , ip , C , in , lb ,
+                                                   relx ) );
+ return( ext
+         ? core_enumerate_engine< double , true >( iw , ip , C , in , lb ,
+                                                   relx )
+         : core_enumerate_engine< double , false >( iw , ip , C , in , lb ,
+                                                    relx ) );
  }
 
 /*--------------------------------------------------------------------------*/
 
-template< class PT >
+template< class PT , bool EXT >
 double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
                        const std::vector< long > & iw ,
                        const std::vector< double > & ip , long C ,
@@ -1186,14 +1211,19 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
  // the error of the solve widens the cuts [see intEpsDomination]: a state
  // is cut when its bound is below z + max( margin , epsc ), and so is an
  // item by the reduction; the merge removes a state within sig of the last
- // one kept, adding sig to f_slack once per merge with a removal
- const double epsc = relx ? 0 : f_eps_cut;
- const double sig = ( relx || ( mE == 0 ) ) ? 0
-                    : f_eps_sig / double( mE );
- const double zmargin = std::max( intp ? ( double( gp ) - ztol ) : ztol ,
-                                  epsc );
- const double ztop = std::max( 1e-9 , epsc );   // the ceiling stop
- const double solcut = relx ? Inf< double >() : f_sol_cut;
+ // one kept, adding sig to f_slack once per merge with a removal (all of
+ // which only if EXT, the engine being called with EXT false when there is
+ // no error, no solution cutoff and no pool)
+ const double epsc = EXT ? f_eps_cut : 0;
+ const double sig = ( EXT && ( mE > 0 ) ) ? f_eps_sig / double( mE ) : 0;
+ const double zmargin = EXT ? std::max( intp ? ( double( gp ) - ztol )
+                                             : ztol , epsc )
+                            : ( intp ? ( double( gp ) - ztol ) : ztol );
+ const double ztop = EXT ? std::max( 1e-9 , epsc ) : 1e-9;  // the ceiling
+ const double solcut = EXT ? f_sol_cut : Inf< double >();
+ // a bound B cut only by the widening, i.e., not below z plus the margin
+ // without it, is the most a solution so lost may be worth
+ const double zm0 = intp ? ( double( gp ) - ztol ) : ztol;
  auto snap = [ intp , gp ]( double ub ) -> double {
   return( ( intp && ( gp > 1 ) )
           ? floor_safe( ub / double( gp ) ) * double( gp ) : ub );
@@ -1257,6 +1287,13 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
  double z = std::max( z0 , ( intp && ( lb > - Inf< double >() ) )
                            ? std::floor( lb / double( gp ) ) * double( gp )
                            : lb );
+ // a bound cut, recorded if only the widening cut it (nothing without EXT)
+ const auto cut_by_eps = [ & ]( double B ) {
+  if constexpr( EXT )
+   if( ( B >= z + zm0 ) && ( B < z + zmargin ) &&
+       ( B + f_frame_off > f_cutmax ) )
+    f_cutmax = B + f_frame_off;
+  };
 #if CORE_STATS
  const double cs_z0 = z;
  std::size_t cs_zstep = 0 , cs_zimp = 0;   // last improvement, improvements
@@ -1332,7 +1369,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
   };
 
  // the packings met, the last 2 intMaxSol at most [see intMaxSol]
- const bool collect = f_collect && ( ! relx );
+ const bool collect = EXT && f_collect;
  const std::size_t cand0 = v_cand.size();
  auto keep_packing = [ & ]( void ) {
   v_cand.emplace_back();
@@ -1466,15 +1503,21 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
    return;
   z_reduced = z;
   for( int j = s ; j >= 0 ; --j )
-   if( cntb[ j ] && ( ! fixd[ j ] ) &&
-       ( psumb - p[ j ] + double( Ceff - wsumb + w[ j ] ) * eb <
-         z + zmargin ) )
-    fix_item( j , false );
+   if( cntb[ j ] && ( ! fixd[ j ] ) ) {
+    const double U = psumb - p[ j ] + double( Ceff - wsumb + w[ j ] ) * eb;
+    if( U < z + zmargin ) {
+     cut_by_eps( U );
+     fix_item( j , false );
+     }
+    }
   for( int j = t ; j < mA ; ++j )
-   if( ( d[ j ] > cntb[ j ] ) && ( ! fixd[ j ] ) &&
-       ( psumb + p[ j ] + double( Ceff - wsumb - w[ j ] ) * eb <
-         z + zmargin ) )
-    fix_item( j , true );
+   if( ( d[ j ] > cntb[ j ] ) && ( ! fixd[ j ] ) ) {
+    const double U = psumb + p[ j ] + double( Ceff - wsumb - w[ j ] ) * eb;
+    if( U < z + zmargin ) {
+     cut_by_eps( U );
+     fix_item( j , true );
+     }
+    }
   };
 
  // the frontier is closed under one more copy of `i` (and stays so under any
@@ -1493,7 +1536,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
      { domfix[ j ] = 1; fix_item( j , false ); }
   };
  while( ( ( s >= 0 ) || ( t < mA ) ) && ( z < dantzig - ztop ) &&
-        ( z < solcut ) && ! dead ) {
+        ( ( ! EXT ) || ( z < solcut ) ) && ! dead ) {
 
   // pick the next item to expand, alternating right / left; its copies still
   // on the break side are the batch budget of the inner loop below
@@ -1529,7 +1572,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     ? psumb + p[ it ] + double( Ceff - wsumb - w[ it ] ) * eb
     : psumb - p[ it ] + double( Ceff - wsumb + w[ it ] ) * eb;
    if( WB < z + zmargin )
-    { CSTAT( ++cs_b4 ); continue; }
+    { cut_by_eps( WB ); CSTAT( ++cs_b4 ); continue; }
    }
 
   // B3: fixing-by-dominance. once expanding item i gave no new state, any
@@ -1615,6 +1658,11 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     else
      B = ( hasL && ( nw - Ceff <= wleft ) )
          ? npp - double( nw - Ceff ) * eff_nl : - Inf< double >();
+    if constexpr( EXT )
+     if( B < z + zmargin ) {
+      cut_by_eps( B );
+      return( false );
+      }
     return( B >= z + zmargin );
     };
 
@@ -1672,6 +1720,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
    PT frontier = std::numeric_limits< PT >::lowest();
    if constexpr( std::is_integral_v< PT > )
     frontier = PT( ceil_safe( z + zmargin - pleft ) ) - 1;
+   const PT front0 = frontier;   // a candidate below it is cut by the bound
    // the threshold of the bounds and, with integer profits, the incumbent
    // as a state profit, refreshed when the incumbent improves
    double zthr = z + zmargin;
@@ -1679,12 +1728,21 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
    if constexpr( std::is_integral_v< PT > )
     if( z > double( std::numeric_limits< PT >::lowest() ) )
      zst = PT( std::floor( z ) );
+   // the continuous bound of a state
+   const auto cbound = [ & ]( long nw , double npp ) -> double {
+    return( ( nw <= Ceff )
+            ? npp + double( Ceff - nw ) * eff_nr
+            : ( ( hasL && ( nw - Ceff <= wleft ) )
+                ? npp - double( nw - Ceff ) * eff_nl : - Inf< double >() ) );
+    };
    const auto survives_m = [ & ]( long nw , double npp ) -> bool {
     if constexpr( std::is_integral_v< PT > ) {
-     const double B = ( nw <= Ceff )
-      ? npp + double( Ceff - nw ) * eff_nr
-      : ( ( hasL && ( nw - Ceff <= wleft ) )
-          ? npp - double( nw - Ceff ) * eff_nl : - Inf< double >() );
+     const double B = cbound( nw , npp );
+     if constexpr( EXT )
+      if( B < zthr ) {
+       cut_by_eps( B );
+       return( false );
+       }
      return( B >= zthr );
      }
     else
@@ -1693,7 +1751,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
    int newStates = 0;
    bool improved = false;
    double lastp = - Inf< double >();   // the profit of the last state kept
-   bool removed = false;               // a state within sig of it removed
+   double rmax = 0;                    // the most a removed state exceeds it
 
    int ia = 0 , ib = 0;
    CSTAT( ( ++cs_merge , cs_cand += 2 * std::size_t( np ) ) );
@@ -1705,8 +1763,13 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
     // so are all the others)
     const auto take = [ & ]( long nw , PT npp , int par , unsigned took ,
                              std::uint64_t pmask ) -> void {
-     if( npp <= frontier )       // Pareto-dominated (weight already >=)
+     if( npp <= frontier ) {     // Pareto-dominated (weight already >=)
+      if constexpr( EXT )        // or cut by the bound
+       if( frontier == front0 )
+        cut_by_eps( std::min( double( npp ) + pleft ,
+                              cbound( nw , double( npp ) ) ) );
       return;
+      }
      frontier = npp;
 
      // update the incumbent from feasible states, recording the achieving
@@ -1737,7 +1800,7 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
      if constexpr( decltype( EPS )::value )
       if( ( sig > 0 ) && ( double( npp ) <= lastp + sig ) &&
           ! ( ( nw <= Ceff ) && ( double( npp ) >= z ) ) ) {
-       removed = true;
+       rmax = std::max( rmax , double( npp ) - lastp );
        return;
        }
 
@@ -1783,13 +1846,17 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
             prev[ ib ].mask );
      }();
    };
-   if( ( epsc > 0 ) || ( sig > 0 ) )
-    merge( std::true_type() );
+   if constexpr( EXT ) {
+    if( ( epsc > 0 ) || ( sig > 0 ) )
+     merge( std::true_type() );
+    else
+     merge( std::false_type() );
+    }
    else
     merge( std::false_type() );
    cur.resize( nc );
-   if( removed )
-    f_slack += sig;
+   if constexpr( EXT )
+    f_slack += rmax;
 
    bool grown;
    if( newStates ) {
@@ -2102,10 +2169,15 @@ double CoreDPBinaryKnapsackSolver::core_enumerate_engine(
   }
 #endif
 
- // stopped at the solution cutoff, the optimum not proven
- if( ( z >= solcut ) && ( z < dantzig - ztop ) && ( ! dead ) &&
-     ( ( s >= 0 ) || ( t < mA ) ) )
-  f_cut_hit = true;
+ // stopped at the solution cutoff, the optimum not proven, or at the
+ // ceiling widened by the error, which it may then be short of
+ if constexpr( EXT )
+  if( ( ! dead ) && ( ( s >= 0 ) || ( t < mA ) ) ) {
+   if( ( z >= solcut ) && ( z < dantzig - ztop ) )
+    f_cut_hit = true;
+   else
+    cut_by_eps( dantzig );
+   }
 
  if( ! beat ) {                // nothing strictly above the caller's lb
   if( collect )                // but a packing nonetheless
