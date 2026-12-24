@@ -463,8 +463,9 @@ class BinaryKnapsackSolver : public virtual Solver {
  void load( void );
 
 /*--------------------------------------------------------------------------*/
- /// the part of update_instance() for a nonempty queue
- /** Called with f_mod_lock held, which it releases. */
+ /// the part of update_instance() past the check of f_pending
+ /** Takes the queue under f_mod_lock, which it gives back before applying
+  * it. */
 
  bool drain_Modification( void );
 
@@ -504,15 +505,6 @@ inline bool BinaryKnapsackSolver::update_instance( void )
  // no lock; the queue is then looked at under the lock
  if( ! f_pending.load( std::memory_order_acquire ) )
   return( false );
-
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) )
-  ;
-
- if( ( ! f_changed ) && ( ! f_reload ) && v_mod.empty() ) {
-  f_mod_lock.clear( std::memory_order_release );  // release lock
-  return( false );
-  }
 
  return( drain_Modification() );
 

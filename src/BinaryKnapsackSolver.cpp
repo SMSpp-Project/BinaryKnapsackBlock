@@ -41,6 +41,33 @@
 using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// a scoped active lock on f_mod_lock
+/** It spins on the flag until it sets it and clears it when it is destroyed,
+ * so that the flag is given back however the scope is left, also by an
+ * exception (say, the std::bad_alloc of a push_back()). */
+
+class ModLock {
+ public:
+  explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
+   while( f_flag.test_and_set( std::memory_order_acquire ) )
+    ;
+   }
+
+  ModLock( const ModLock & ) = delete;
+  ModLock & operator=( const ModLock & ) = delete;
+
+  ~ModLock() { f_flag.clear( std::memory_order_release ); }
+
+ private:
+  std::atomic_flag & f_flag;  ///< the flag that is held
+ };
+
+}  // end( anonymous namespace )
+
+/*--------------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -67,8 +94,7 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
  if( f_no_Mod )
   return;
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ ModLock lck( f_mod_lock );  // also if push_back() throws
 
  // if NBModification, clear the queue and have the raw mirror reloaded
  // by the next update_instance(): the Block is not read here, where the
@@ -81,8 +107,6 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
   v_mod.push_back( mod );
  f_pending.store( true , std::memory_order_release );
 
- f_mod_lock.clear( std::memory_order_release );  // release lock
-
  }  // end( BinaryKnapsackSolver::add_Modification )
 
 /*--------------------------------------------------------------------------*/
@@ -91,19 +115,25 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
 
 bool BinaryKnapsackSolver::drain_Modification( void )
 {
- // drain the queue into a temporary list, the lock being held - - - - - - -
+ // drain the queue into a temporary list under the lock - - - - - - - - - -
 
  Lst_sp_Mod v_mod_tmp;
+ bool reload;
+ bool changed;
+ {
+  ModLock lck( f_mod_lock );
 
- v_mod_tmp.splice( v_mod_tmp.end() , v_mod );
+  if( ( ! f_changed ) && ( ! f_reload ) && v_mod.empty() )
+   return( false );
 
- const bool reload = f_reload;
- bool changed = reload || f_changed || ( ! v_mod_tmp.empty() );
- f_changed = false;
- f_reload = false;
- f_pending.store( false , std::memory_order_release );
+  v_mod_tmp.splice( v_mod_tmp.end() , v_mod );
 
- f_mod_lock.clear( std::memory_order_release );  // release lock
+  reload = f_reload;
+  changed = reload || f_changed || ( ! v_mod_tmp.empty() );
+  f_changed = false;
+  f_reload = false;
+  f_pending.store( false , std::memory_order_release );
+  }
 
  // reload the raw mirror after an NBModification - - - - - - - - - - - - - -
  // load() reads the current value of everything, hence the Modification
@@ -115,10 +145,11 @@ bool BinaryKnapsackSolver::drain_Modification( void )
    load();
    }
   catch( ... ) {
-   while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
-   f_reload = true;
-   f_pending.store( true , std::memory_order_release );
-   f_mod_lock.clear( std::memory_order_release );
+   {
+    ModLock lck( f_mod_lock );
+    f_reload = true;
+    f_pending.store( true , std::memory_order_release );
+    }
    throw;
    }
 
@@ -206,14 +237,8 @@ bool BinaryKnapsackSolver::drain_Modification( void )
 
 bool BinaryKnapsackSolver::pending_changes( void )
 {
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
-
- const bool pending = f_changed || f_reload || ( ! v_mod.empty() );
-
- f_mod_lock.clear( std::memory_order_release );  // release lock
-
- return( pending );
+ ModLock lck( f_mod_lock );
+ return( f_changed || f_reload || ( ! v_mod.empty() ) );
  }
 
 /*--------------------------------------------------------------------------*/

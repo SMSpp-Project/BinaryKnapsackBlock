@@ -177,6 +177,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- the active locks on the queue of the `Modification` of
+  `BinaryKnapsackSolver` and `DPBinaryKnapsackSolver` are taken by a scoped
+  lock, which is given back also when a `push_back()` under it throws
+  (`std::bad_alloc`) in `add_Modification()` of both and in
+  `process_outstanding_Modification()` of the latter, while it was left
+  held and every later call spun forever; `update_instance()` no longer
+  hands the lock over to `drain_Modification()`, which takes it itself
+
 - `BinaryKnapsackSolver` and `DPBinaryKnapsackSolver` reload the
   `BinaryKnapsackBlock` after an `NBModification` at the next `compute()`
   instead of in `add_Modification()`, which read-locked the Block with the
