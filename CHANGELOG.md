@@ -208,6 +208,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `DPBinaryKnapsackSolver::compute()`, `CoreDPBinaryKnapsackSolver::compute()`
+  and `GreedyRelaxationBinaryKnapsackSolver::compute()` `read_lock()` the
+  `BinaryKnapsackBlock` by a `BlockLock` while the pending `Modification`
+  re-read it (`GreedyRelaxationBinaryKnapsackSolver` for the whole call),
+  unless their identity owns it already (as lent to them), and return
+  `kBlockLocked` if it cannot be locked: before, only `load()` locked it;
+  they also hold the mutex of the `Solver` by a `std::unique_lock`, rather
+  than by `lock()` and `unlock()` by hand, which an exception in between
+  skipped (say, the refusal of a weight that is not integer by
+  `CoreDPBinaryKnapsackSolver`), leaving the `Solver` locked
+
 - `COMBOBinaryKnapsackSolver` runs in several threads at once, as those of
   the components of a Block solved by a parallel Solver do: the point to
   which `src/COMBOGuard.c` makes the `exit()` of COMBO jump back was one

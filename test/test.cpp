@@ -34,8 +34,12 @@
  * trip, the abstract representation itself, the feasibility check with its
  * tolerances and a relaxed constraint, the R3 copy, the conditional bounds
  * of the Block, the restart of DPBinaryKnapsackSolver when the residual
- * capacity grows, the branching of the relaxation Solver and the exact
- * Solver running at once in several threads, each on a Block of its own.
+ * capacity grows, the branching of the relaxation Solver, the exact Solver
+ * running at once in several threads, each on a Block of its own, and the
+ * lock of the Block in compute() of the Solver of the module (waiting for a
+ * lock of another thread, kBlockLocked under one of another owner of the
+ * same thread, going on under the lent identity of the Solver, the mutex of
+ * the Solver given back by an exception).
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -47,11 +51,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <latch>
 #include <map>
 #include <memory>
 #include <random>
@@ -513,6 +520,71 @@ void test_load_locked( void )
    }
   b->unlock( & owner );
   solve_all( b , slv , "after the locked load " + std::to_string( k ) );
+  }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
+/// the lock of the Block in compute() of the Solver of the module
+
+void test_compute_locked( void )
+{
+ std::mt19937 rg( 29 );
+ auto b = build( random_inst( rg , 8 , 1 , 20 , 1 , 30 , 0 , 0 , true ) );
+ for( auto & sv : attach( b ) ) {
+  Solver * s = sv.s;
+  if( ! ( dynamic_cast< DPBinaryKnapsackSolver * >( s ) ||
+          dynamic_cast< CoreDPBinaryKnapsackSolver * >( s ) ||
+          dynamic_cast< GreedyRelaxationBinaryKnapsackSolver * >( s ) ) )
+   continue;  // the external ones are not looked at here
+  const int other = 0;
+
+  // a lock of another thread: compute() waits until it is given back
+  {
+   std::latch held( 1 );
+   std::latch release( 1 );
+   std::atomic< bool > done = false;
+   bool locked = false;
+   int st = Solver::kUnEval;
+   std::thread holder( [ & ]() {
+    locked = b->lock( & other );
+    held.count_down();
+    release.wait();
+    if( locked )
+     b->unlock( & other );
+    } );
+   held.wait();
+   std::thread solver( [ & ]() {
+    st = s->compute();
+    done = true;
+    } );
+   std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+   const bool waited = ! done;
+   release.count_down();
+   holder.join();
+   solver.join();
+   check( locked && waited && ( st == Solver::kOK ) ,
+          sv.name + " waits for the lock of another thread" );
+   }
+
+  // a lock of another owner in this thread
+  check( b->lock( & other ) , "the Block locked by another owner" );
+  check( s->compute() == Solver::kBlockLocked ,
+         sv.name + " gives kBlockLocked under another owner" );
+  b->unlock( & other );
+
+  // a lock of the identity of the Solver, as lent to it
+  check( b->lock( s->id() ) , "the Block locked by the identity" );
+  check( ( s->compute() == Solver::kOK ) && b->is_owned_by( s->id() ) ,
+         sv.name + " goes on under its identity" );
+  b->unlock( s->id() );
+
+  // the Block is free after compute()
+  const bool free = b->lock( & other );
+  check( free , sv.name + " gives the Block back" );
+  if( free )
+   b->unlock( & other );
   }
 
  b->unregister_Solvers( true );
@@ -1350,7 +1422,8 @@ void test_R3_copy( void )
  delete b;
  }
 
-/// the DP Solver want integer weights, the relaxation ones do not
+/// the DP Solver want integer weights, the relaxation ones do not, and the
+/// refusal leaves the Solver unlocked
 
 void test_fractional_weights( void )
 {
@@ -1370,6 +1443,15 @@ void test_fractional_weights( void )
    }
   catch( std::invalid_argument & ) { thrown = true; }
   check( thrown , cls + " takes weights that are not integer" );
+  // and the refusal gives the mutex of the Solver back
+  bool free = false;
+  std::thread t( [ & ]() {
+   free = s->try_lock();
+   if( free )
+    s->unlock();
+   } );
+  t.join();
+  check( free , cls + " is not left locked by the refusal" );
   b->unregister_Solver( s , true );
   }
  delete b;
@@ -1778,6 +1860,7 @@ int main( void )
   cases = {
   { "random instances" , test_random } ,
   { "a new instance in a locked Block" , test_load_locked } ,
+  { "compute() and the lock of the Block" , test_compute_locked } ,
   { "capacity 0" , test_capacity_zero } ,
   { "every item above the capacity" , test_all_too_heavy } ,
   { "every item fitting" , test_all_fit } ,

@@ -307,6 +307,13 @@ public:
 /*--------------------------------------------------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// solve the 0-1 knapsack encoded in the BinaryKnapsackBlock
+ /** The BinaryKnapsackBlock is read_lock()-ed while the pending
+  * Modification are applied to the copy of the instance, unless the
+  * identity of the Solver owns it already [see Block::is_owned_by()], and
+  * given back before the dynamic programming: kBlockLocked is returned if
+  * it cannot be. */
+
  int compute( bool changedvars = true ) override;
 
 /** @} ---------------------------------------------------------------------*/

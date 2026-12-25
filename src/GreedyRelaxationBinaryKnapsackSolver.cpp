@@ -42,6 +42,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <typeinfo>
 
 #include "GreedyRelaxationBinaryKnapsackSolver.h"
@@ -90,12 +91,22 @@ SMSpp_insert_in_factory_cpp_1( GreedyRelaxationBinaryKnapsackSolver );
 
 int GreedyRelaxationBinaryKnapsackSolver::compute( bool changedvars )
 {
- lock();                     // lock the mutex
+ // the mutex is given back however this ends, also when the instance is
+ // refused
+ std::unique_lock< Solver > self( *this );
+
+ // the BinaryKnapsackBlock is read_lock()-ed for the whole call, which is
+ // short, unless the identity of this Solver owns it already: the pending
+ // Modification re-read it, also in the incremental mode
+ std::optional< BlockLock > lck;
+ if( f_Block ) {
+  lck.emplace( f_Block , f_id , true );
+  if( ! *lck )
+   return( kBlockLocked );
+  }
 
  if( f_incremental ) {
-  const int status = inc_compute();
-  unlock();
-  return( status );
+  return( inc_compute() );
   }
 
  update_instance();          // process all the pending modifications
@@ -112,7 +123,6 @@ int GreedyRelaxationBinaryKnapsackSolver::compute( bool changedvars )
 
  // the problem is empty iff the residual capacity is negative
  if( f_Cd < 0 ) {
-  unlock();
   return( kInfeasible );
   }
 
@@ -122,8 +132,6 @@ int GreedyRelaxationBinaryKnapsackSolver::compute( bool changedvars )
 
  // the critical item, for branch(); with no critical item any index will do
  f_ci = f_fi.orig >= 0 ? Index( f_fi.orig ) : ( f_N ? f_N - 1 : 0 );
-
- unlock();                   // unlock the mutex
 
  return( kOK );
 

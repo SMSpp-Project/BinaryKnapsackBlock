@@ -218,6 +218,9 @@ public:
  * BinaryKnapsackBlock @{ */
 
  /// solve the continuous relaxation of the BinaryKnapsackBlock
+ /** The BinaryKnapsackBlock is read_lock()-ed for the whole call, unless
+  * the identity of the Solver owns it already [see Block::is_owned_by()]:
+  * kBlockLocked is returned if it cannot be. */
 
  int compute( bool changedvars = true ) override;
 

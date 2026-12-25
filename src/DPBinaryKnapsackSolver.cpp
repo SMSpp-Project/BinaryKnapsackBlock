@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <ostream>
 
 /*--------------------------------------------------------------------------*/
@@ -90,16 +91,22 @@ void DPBinaryKnapsackSolver::set_Block( Block * block ) {
 
 int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  
- lock();                     // lock the mutex
+ // the mutex is given back however this ends
+ std::unique_lock< Solver > self( *this );
+
+ // the BinaryKnapsackBlock is read_lock()-ed while the pending Modification
+ // re-read it, unless the identity of this Solver owns it already, and given
+ // back before the solve, which only works on the copy of the instance
+ std::optional< BlockLock > lck;
+ if( f_Block ) {
+  lck.emplace( f_Block , f_id , true );
+  if( ! *lck )
+   return( kBlockLocked );
+  }
 
  // Process modifications and compute the first item to process (start_item)
- try {
-  process_outstanding_Modification();
-  }
- catch( ... ) {              // the mutex is not left locked
-  unlock();
-  throw;
-  }
+ process_outstanding_Modification();
+ lck.reset();
 
  // a solve with intBoundPrune stores no column of the full table, hence
  // the next one cannot restart from one
@@ -108,8 +115,7 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
 
  // check start_item
  if( start_item == Inf< int >() ) {   // INF means everything altready done
-  unlock();                           // unlock the mutex and
-  return( kOK );                      // return
+  return( kOK );
   }
  
  // apply preprocessing and compute residual capacity C and residual profit P
@@ -118,7 +124,6 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  // check if the problem is empty (iff residual capacity < 0)
  if( C < 0 ) {
   obj = -Inf< double >();
-  unlock();
   return( kInfeasible );
   }
 
@@ -157,8 +162,6 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  // End - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
  start_item = Inf< int >(); // to avoid solving again the same instance
-
- unlock();                  // unlock the mutex
 
  return( kOK );
 

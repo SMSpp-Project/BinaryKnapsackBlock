@@ -36,6 +36,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <type_traits>
 
 #include "CoreDPBinaryKnapsackSolver.h"
@@ -138,10 +139,24 @@ SMSpp_insert_in_factory_cpp_1( CoreDPBinaryKnapsackSolver );
 
 int CoreDPBinaryKnapsackSolver::compute( bool changedvars )
 {
- lock();
+ // the mutex is given back however this ends, also when the instance is
+ // refused (a weight that is not integer) or an external solver gives up
+ std::unique_lock< Solver > self( *this );
+
+ // the BinaryKnapsackBlock is read_lock()-ed while the pending Modification
+ // re-read it, unless the identity of this Solver owns it already, and given
+ // back before the solve, which only works on the copy of the instance
+ std::optional< BlockLock > lck;
+ if( f_Block ) {
+  lck.emplace( f_Block , f_id , true );
+  if( ! *lck )
+   return( kBlockLocked );
+  }
 
  if( update_instance() )       // process all the pending modifications
   extract_instance();          // anything changed: rebuild the cores
+
+ lck.reset();
 
  pool_restart();               // the last pool, priced for the new data
  f_status = kOK;
@@ -150,22 +165,14 @@ int CoreDPBinaryKnapsackSolver::compute( bool changedvars )
  if( f_C < 0 ) {                 // capacity exhausted by the fixed-to-1 items
   f_obj = - Inf< double >();
   v_pool_prev.clear();
-  unlock();
   return( kInfeasible );
   }
 
- try {
-  enumerate_states();
-  }
- catch( ... ) {                // an external solver gave up: not left locked
-  unlock();
-  throw;
-  }
+ enumerate_states();
 
  v_prev_x = f_x;               // the seed of the next (warm started) solve
  f_prev_valid = true;
 
- unlock();
  return( f_status );
  }
 

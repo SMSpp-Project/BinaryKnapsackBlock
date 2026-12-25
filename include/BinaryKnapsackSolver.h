@@ -254,8 +254,9 @@ class BinaryKnapsackSolver : public virtual Solver {
 
  /// apply the queued Modification to the raw mirror
  /** Drains the Modification queue applying each change to the raw mirror in
-  * place (no lock on the Block is taken, save by the reload that follows an
-  * NBModification, which read-locks it). Returns true if anything in the
+  * place, re-reading the Block, which compute() read_lock()s around it
+  * (the reload that follows an NBModification read_lock()s it as well).
+  * Returns true if anything in the
   * instance changed since the last call - including a reload due to an
   * NBModification or set_Block() - in which case the caller must rebuild
   * whatever it derives from the mirror (normalize_instance() first). */
