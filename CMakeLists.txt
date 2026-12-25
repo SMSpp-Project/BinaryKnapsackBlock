@@ -478,7 +478,8 @@ add_dependencies(run_bk2nc4 bk2nc4 extract_bk_txt)
 # hard 0-1 knapsack instances (the .csv carry the published optimum z, read by
 # the test in -C mode exactly like the Pisinger ones); data/fetch-txt-large
 # the large uncorrelated / subset-sum Pisinger classes. These are the only
-# dependency of the test fixtures (see tests/BinaryKnapsackBlock/batch-jooken).
+# dependency of the test fixtures (see
+# tests/BinaryKnapsackBlock/batches/batch-jooken).
 add_custom_target(fetch_jooken_data
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/data/fetch-jooken
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/data
