@@ -52,31 +52,6 @@ using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
 
-namespace {
-
-/// a scoped active lock on f_mod_lock
-/** It spins on the flag until it sets it and clears it when it is destroyed,
- * so that the flag is given back however the scope is left, also by an
- * exception (say, the std::bad_alloc of a push_back()). */
-
-class ModLock {
- public:
-  explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
-   while( f_flag.test_and_set( std::memory_order_acquire ) )
-    ;
-   }
-
-  ModLock( const ModLock & ) = delete;
-  ModLock & operator=( const ModLock & ) = delete;
-
-  ~ModLock() { f_flag.clear( std::memory_order_release ); }
-
- private:
-  std::atomic_flag & f_flag;  ///< the flag that is held
- };
-
-}  // end( anonymous namespace )
-
 using idx_type = ThinComputeInterface::idx_type;
 
 /*--------------------------------------------------------------------------*/
@@ -779,7 +754,7 @@ void DPBinaryKnapsackSolver::add_Modification( sp_Mod & mod ) {
  if( f_no_Mod )
   return;
 
- ModLock lck( f_mod_lock );  // also if push_back() throws
+ FlagLock lck( f_mod_lock );  // also if push_back() throws
 
  // if NBModification, clear the modifications and have the instance
  // reloaded by the next compute(): the Block is not read here, where the
@@ -905,7 +880,7 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
 
  bool reload;
  {
-  ModLock lck( f_mod_lock );  // also if push_back() throws
+  FlagLock lck( f_mod_lock );  // also if push_back() throws
 
   for( auto mod : v_mod )
    v_mod_tmp.push_back( mod );       // copy v_mod in v_mod_tmp
@@ -928,7 +903,7 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
    }
   catch( ... ) {
    {
-    ModLock lck( f_mod_lock );
+    FlagLock lck( f_mod_lock );
     f_reload = true;
     }
    throw;
