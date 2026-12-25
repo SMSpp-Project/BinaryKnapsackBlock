@@ -484,6 +484,39 @@ void test_random( void )
   }
  }
 
+/// a new instance loaded while the Block is lock()-ed in this thread
+/** The NBModification reaches the Solver while the Block is owned by whoever
+ * has loaded it: they must not read the Block there, which would fail the
+ * read_lock() and throw, but at their next compute(). */
+
+void test_load_locked( void )
+{
+ std::mt19937 rg( 23 );
+ auto b = build( random_inst( rg , 8 , 1 , 20 , 1 , 30 , 0 , 0 , true ) );
+ auto slv = attach( b );
+ solve_all( b , slv , "before the locked load" );
+
+ for( int k = 0 ; k < 3 ; ++k ) {
+  const Inst in = random_inst( rg , 6 + k , -10 , 20 , -15 , 30 , 0 , 0.3 ,
+                               k % 2 );
+  const int owner = 0;
+  check( b->lock( & owner ) , "the Block cannot be locked" );
+  try {
+   b->load( in.n() , in.C , in.W , in.P , in.I , in.fxd );
+   b->set_objective_sense( in.max );
+   }
+  catch( std::exception & e ) {
+   check( false , std::string( "load() of a locked Block throws " ) +
+          e.what() );
+   }
+  b->unlock( & owner );
+  solve_all( b , slv , "after the locked load " + std::to_string( k ) );
+  }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
 /// capacity 0: only what weighs nothing or less fits
 
 void test_capacity_zero( void )
@@ -1669,6 +1702,7 @@ int main( void )
  const std::vector< std::pair< std::string , std::function< void() > > >
   cases = {
   { "random instances" , test_random } ,
+  { "a new instance in a locked Block" , test_load_locked } ,
   { "capacity 0" , test_capacity_zero } ,
   { "every item above the capacity" , test_all_too_heavy } ,
   { "every item fitting" , test_all_fit } ,

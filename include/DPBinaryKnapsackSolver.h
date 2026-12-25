@@ -562,8 +562,10 @@ public:
  *  @{ */
 
 /** DPBinaryKnapsackSolver::add_Modification() is defined to properly react
- * to NBModification, i.e. the Binary Knapsack instance must be reloaded and
- * the list of modification must be cleared. */
+ * to NBModification, i.e. the list of modification is cleared and the
+ * Binary Knapsack instance is reloaded at the next compute(), not here: the
+ * Block is not read while the Modification is being issued, when whoever
+ * has changed it may still own its lock. */
  
  virtual void add_Modification( sp_Mod &mod ) override;
 
@@ -665,6 +667,10 @@ protected:
                                             /// the table is ( N + 1 ) x C,
                                             /// which dominates the memory
  Index start_item;                          ///< index of the starting item
+
+ /// an NBModification has come, and the instance is to be reloaded by the
+ /// next compute(); guarded by f_mod_lock
+ bool f_reload = false;
  Index f_iC;                 ///< the residual capacity of the stored labels
 
 /* preprocessing- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */

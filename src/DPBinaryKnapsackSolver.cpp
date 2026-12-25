@@ -50,6 +50,33 @@
 
 using namespace SMSpp_di_unipi_it;
 
+/*--------------------------------------------------------------------------*/
+
+namespace {
+
+/// a scoped active lock on f_mod_lock
+/** It spins on the flag until it sets it and clears it when it is destroyed,
+ * so that the flag is given back however the scope is left, also by an
+ * exception (say, the std::bad_alloc of a push_back()). */
+
+class ModLock {
+ public:
+  explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
+   while( f_flag.test_and_set( std::memory_order_acquire ) )
+    ;
+   }
+
+  ModLock( const ModLock & ) = delete;
+  ModLock & operator=( const ModLock & ) = delete;
+
+  ~ModLock() { f_flag.clear( std::memory_order_release ); }
+
+ private:
+  std::atomic_flag & f_flag;  ///< the flag that is held
+ };
+
+}  // end( anonymous namespace )
+
 using idx_type = ThinComputeInterface::idx_type;
 
 /*--------------------------------------------------------------------------*/
@@ -77,6 +104,7 @@ void DPBinaryKnapsackSolver::set_Block( Block * block ) {
 
  Solver::set_Block( block );  // attach to the new Block
 
+ f_reload = false;            // the reload is done right here
  load();                      // load Binary Knapsack instance
  }
 
@@ -90,7 +118,13 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  lock();                     // lock the mutex
 
  // Process modifications and compute the first item to process (start_item)
- process_outstanding_Modification();
+ try {
+  process_outstanding_Modification();
+  }
+ catch( ... ) {              // the mutex is not left locked
+  unlock();
+  throw;
+  }
 
  // a solve with intBoundPrune stores no column of the full table, hence
  // the next one cannot restart from one
@@ -745,19 +779,17 @@ void DPBinaryKnapsackSolver::add_Modification( sp_Mod & mod ) {
  if( f_no_Mod )
   return;
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ ModLock lck( f_mod_lock );  // also if push_back() throws
 
- // if NBModification, reload BinaryKnapsack instance and clear modifications
- if( const auto tmod = std::dynamic_pointer_cast< NBModification >( mod ) ) {
-  load();                   
+ // if NBModification, clear the modifications and have the instance
+ // reloaded by the next compute(): the Block is not read here, where the
+ // spin is held and whoever has changed the Block may still be owning it
+ if( std::dynamic_pointer_cast< NBModification >( mod ) ) {
   v_mod.clear();
+  f_reload = true;
   }
  else
   v_mod.push_back( mod );
-
- // release lock
- f_mod_lock.clear( std::memory_order_release );  
 
  }  // end( DPBinaryKnapsackSolver::add_Modification )
 
@@ -871,15 +903,39 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
 
  Lst_sp_Mod v_mod_tmp;              // temporary list of modifications
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ bool reload;
+ {
+  ModLock lck( f_mod_lock );  // also if push_back() throws
 
- for( auto mod : v_mod )
-  v_mod_tmp.push_back( mod );       // copy v_mod in v_mod_tmp
+  for( auto mod : v_mod )
+   v_mod_tmp.push_back( mod );       // copy v_mod in v_mod_tmp
 
- v_mod.clear();
+  v_mod.clear();
 
- f_mod_lock.clear( std::memory_order_release );  // release lock
+  reload = f_reload;
+  f_reload = false;
+  }
+
+ // reload the instance after an NBModification - - - - - - - - - - - - - - -
+ // load() reads the current value of everything and restarts from the
+ // first item, hence the Modification queued after the NBModification have
+ // nothing to add (start_item is then computed as for any other change); if
+ // it throws, the reload is still to be done at the next call
+
+ if( reload ) {
+  try {
+   load();
+   }
+  catch( ... ) {
+   {
+    ModLock lck( f_mod_lock );
+    f_reload = true;
+    }
+   throw;
+   }
+
+  v_mod_tmp.clear();
+  }
 
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
