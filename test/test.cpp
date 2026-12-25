@@ -807,17 +807,18 @@ void test_changes( void )
  // saying that it changes c
  const auto one = [ & ]( const std::function< void( void ) > & call , int t ,
 			 M::ModConcern c , const std::string & what ) {
-  fs->lock_Modification_list();
-  fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  {
+   auto lck = fs->scoped_lock_Modification_list();
+   fs->get_Modification_list().clear();
+   }
   call();
   std::vector< std::shared_ptr< BM > > got;
-  fs->lock_Modification_list();
+  auto lck = fs->scoped_lock_Modification_list();
   for( auto & mod : fs->get_Modification_list() )
    if( auto bm = std::dynamic_pointer_cast< BM >( mod ) )
     got.push_back( bm );
   fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  lck.unlock();
   if( ! check( got.size() == 1 , what + ": " + std::to_string( got.size() )
 	       + " BinaryKnapsackBlockMod instead of 1" ) )
    return;
@@ -901,7 +902,7 @@ void test_concern( void )
  // call, an NBModification (which reaches anyone) counted in neither
  const auto got = []( ReadsSolver * r ) {
   std::array< std::size_t , 2 > n{ 0 , 0 };
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   for( auto & mod : r->get_Modification_list() )
    if( std::dynamic_pointer_cast< BM >( mod ) )
     ++n[ 0 ];
@@ -909,7 +910,6 @@ void test_concern( void )
     if( ! std::dynamic_pointer_cast< NBModification >( mod ) )
      ++n[ 1 ];
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  using A = std::array< std::size_t , 2 >;
@@ -1265,10 +1265,9 @@ void test_change_netcdf( void )
  auto r = new ReadsSolver( Modification::eModPhys );
  b->register_Solver( r );
  const auto issued = [ & ]( void ) {
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   const auto n = r->get_Modification_list().size();
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  issued();
