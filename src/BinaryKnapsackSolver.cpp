@@ -41,33 +41,6 @@
 using namespace SMSpp_di_unipi_it;
 
 /*--------------------------------------------------------------------------*/
-
-namespace {
-
-/// a scoped active lock on f_mod_lock
-/** It spins on the flag until it sets it and clears it when it is destroyed,
- * so that the flag is given back however the scope is left, also by an
- * exception (say, the std::bad_alloc of a push_back()). */
-
-class ModLock {
- public:
-  explicit ModLock( std::atomic_flag & flag ) : f_flag( flag ) {
-   while( f_flag.test_and_set( std::memory_order_acquire ) )
-    ;
-   }
-
-  ModLock( const ModLock & ) = delete;
-  ModLock & operator=( const ModLock & ) = delete;
-
-  ~ModLock() { f_flag.clear( std::memory_order_release ); }
-
- private:
-  std::atomic_flag & f_flag;  ///< the flag that is held
- };
-
-}  // end( anonymous namespace )
-
-/*--------------------------------------------------------------------------*/
 /*-------------------------- OTHER INITIALIZATIONS -------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -94,7 +67,7 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
  if( f_no_Mod )
   return;
 
- ModLock lck( f_mod_lock );  // also if push_back() throws
+ FlagLock lck( f_mod_lock );  // also if push_back() throws
 
  // if NBModification, clear the queue and have the raw mirror reloaded
  // by the next update_instance(): the Block is not read here, where the
@@ -121,7 +94,7 @@ bool BinaryKnapsackSolver::drain_Modification( void )
  bool reload;
  bool changed;
  {
-  ModLock lck( f_mod_lock );
+  FlagLock lck( f_mod_lock );
 
   if( ( ! f_changed ) && ( ! f_reload ) && v_mod.empty() )
    return( false );
@@ -146,7 +119,7 @@ bool BinaryKnapsackSolver::drain_Modification( void )
    }
   catch( ... ) {
    {
-    ModLock lck( f_mod_lock );
+    FlagLock lck( f_mod_lock );
     f_reload = true;
     f_pending.store( true , std::memory_order_release );
     }
@@ -237,7 +210,7 @@ bool BinaryKnapsackSolver::drain_Modification( void )
 
 bool BinaryKnapsackSolver::pending_changes( void )
 {
- ModLock lck( f_mod_lock );
+ FlagLock lck( f_mod_lock );
  return( f_changed || f_reload || ( ! v_mod.empty() ) );
  }
 
