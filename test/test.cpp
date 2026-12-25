@@ -34,7 +34,8 @@
  * trip, the abstract representation itself, the feasibility check with its
  * tolerances and a relaxed constraint, the R3 copy, the conditional bounds
  * of the Block, the restart of DPBinaryKnapsackSolver when the residual
- * capacity grows and the branching of the relaxation Solver.
+ * capacity grows, the branching of the relaxation Solver and the exact
+ * Solver running at once in several threads, each on a Block of its own.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -55,6 +56,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "BinaryKnapsackBlock.h"
@@ -807,17 +809,18 @@ void test_changes( void )
  // saying that it changes c
  const auto one = [ & ]( const std::function< void( void ) > & call , int t ,
 			 M::ModConcern c , const std::string & what ) {
-  fs->lock_Modification_list();
-  fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  {
+   auto lck = fs->scoped_lock_Modification_list();
+   fs->get_Modification_list().clear();
+   }
   call();
   std::vector< std::shared_ptr< BM > > got;
-  fs->lock_Modification_list();
+  auto lck = fs->scoped_lock_Modification_list();
   for( auto & mod : fs->get_Modification_list() )
    if( auto bm = std::dynamic_pointer_cast< BM >( mod ) )
     got.push_back( bm );
   fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  lck.unlock();
   if( ! check( got.size() == 1 , what + ": " + std::to_string( got.size() )
 	       + " BinaryKnapsackBlockMod instead of 1" ) )
    return;
@@ -901,7 +904,7 @@ void test_concern( void )
  // call, an NBModification (which reaches anyone) counted in neither
  const auto got = []( ReadsSolver * r ) {
   std::array< std::size_t , 2 > n{ 0 , 0 };
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   for( auto & mod : r->get_Modification_list() )
    if( std::dynamic_pointer_cast< BM >( mod ) )
     ++n[ 0 ];
@@ -909,7 +912,6 @@ void test_concern( void )
     if( ! std::dynamic_pointer_cast< NBModification >( mod ) )
      ++n[ 1 ];
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  using A = std::array< std::size_t , 2 >;
@@ -1265,10 +1267,9 @@ void test_change_netcdf( void )
  auto r = new ReadsSolver( Modification::eModPhys );
  b->register_Solver( r );
  const auto issued = [ & ]( void ) {
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   const auto n = r->get_Modification_list().size();
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  issued();
@@ -1789,6 +1790,80 @@ void test_branch( void )
   }
  }
 
+/// the exact Solver run at once in several threads, each on its own Block
+/** As the components of a Block solved by a parallel Solver are: whatever
+ * state a Solver keeps outside of its object (that of the external code it
+ * calls, as COMBO) has to be one per thread. Each thread solves every
+ * instance, starting from a different one, with every exact Solver; the
+ * optima are found before by enumeration, in this thread. */
+
+void test_concurrent( void )
+{
+ std::mt19937 rg( 29 );
+ std::vector< Inst > inst;
+ std::vector< double > opt;
+ for( int k = 0 ; k < 60 ; ++k ) {
+  inst.push_back( random_inst( rg , 6 + k % 9 , 1 , 40 , 1 , 60 , 0 , 0 ,
+                               k % 2 ) );
+  opt.push_back( optimum( inst.back() ) );
+  }
+
+ // the Blocks, with their Solver attached here: only compute() is called
+ // in the threads
+ const int nt = 4;
+ std::vector< BinaryKnapsackBlock * > blk( nt );
+ for( auto & b : blk ) {
+  b = new BinaryKnapsackBlock();
+  bsc( "BSPar-exact.txt" )->apply( b );
+  for( std::string x : { "RECORD" , "COMBO" } )
+   if( Solver::has_Solver( x + "BinaryKnapsackSolver" ) )
+    bsc( "BSPar-" + x + ".txt" )->apply( b );
+  }
+
+ std::vector< std::vector< std::string > > bad( nt );
+ std::vector< std::thread > th;
+ for( int t = 0 ; t < nt ; ++t )
+  th.emplace_back( [ & , t ]() {
+   auto b = blk[ t ];
+   const auto slv = registered( b );
+   for( int r = 0 ; r < 3 ; ++r )
+    for( std::size_t h = 0 ; h < inst.size() ; ++h ) {
+     const auto k = ( h + 15 * t ) % inst.size();
+     const Inst & in = inst[ k ];
+     b->load( in.n() , in.C , in.W , in.P , in.I , in.fxd );
+     b->set_objective_sense( in.max );
+     for( auto & sl : slv ) {
+      const std::string who = "thread " + std::to_string( t ) +
+       ", instance " + std::to_string( k ) + ", " + sl.name;
+      try {
+       const int status = sl.s->compute( false );
+       if( status != Solver::kOK )
+        bad[ t ].push_back( who + ": status " + std::to_string( status ) );
+       else
+        if( ! close( sl.s->get_var_value() , opt[ k ] ) )
+         bad[ t ].push_back( who + ": value " +
+                             str( sl.s->get_var_value() ) + ", not " +
+                             str( opt[ k ] ) );
+       }
+      catch( std::exception & e ) {
+       bad[ t ].push_back( who + ": compute() throws " + e.what() );
+       }
+      }
+     }
+   } );
+ for( auto & x : th )
+  x.join();
+
+ for( auto b : blk ) {
+  b->unregister_Solvers( true );
+  delete b;
+  }
+
+ for( auto & v : bad )
+  for( auto & w : v )
+   check( false , w );
+ }
+
 }  // namespace
 
 /*--------------------------------------------------------------------------*/
@@ -1823,7 +1898,8 @@ int main( void )
   { "reuse of the previous solve" , test_reopt_outcome } ,
   { "restart when the capacity grows" , test_dp_restart } ,
   { "penalties of fixing" , test_fixing_penalties } ,
-  { "branching" , test_branch } };
+  { "branching" , test_branch } ,
+  { "Solver in several threads" , test_concurrent } };
 
  for( auto & [ name , f ] : cases ) {
   const int before = failures;

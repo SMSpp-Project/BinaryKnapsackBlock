@@ -160,10 +160,12 @@ endif ()
 # non-commercial use only: given a directory holding them in COMBO_ROOT,
 # combo.c is copied at configure time into combo-shim/ with its product type
 # widened from double to a 128-bit integer (exact determinants of profits
-# and weights), and compiled alone in src/COMBOGuard.c, which turns the
-# exit() of COMBO on an internal error into an error code. Without a
-# COMBO_ROOT, the directory is looked for in the environment variable of the
-# same name and in /opt/combo or /Library/combo. It is built where the C
+# and weights) and its variables outside the functions (at the start of a
+# line) and static in them declared _Thread_local, so that COMBO runs in
+# several threads at once, and compiled alone in src/COMBOGuard.c, which
+# turns the exit() of COMBO on an internal error into an error code. Without
+# a COMBO_ROOT, the directory is looked for in the environment variable of
+# the same name and in /opt/combo or /Library/combo. It is built where the C
 # compiler has the 128-bit integer.
 find_path(COMBO_ROOT NAMES combo.c
         HINTS ENV COMBO_ROOT PATHS /opt/combo /Library/combo
@@ -182,6 +184,11 @@ if (COMBO_ROOT AND EXISTS ${COMBO_ROOT}/combo.c AND
         message(WARNING "${modName}: the type prod of ${COMBO_ROOT}/combo.c "
                 "is not the expected double, COMBO is not built.")
     else ()
+        string(REGEX REPLACE "\n([A-Za-z_]+[ \t]+[A-Za-z_]+;)"
+                "\n_Thread_local \\1" _comboWide "${_comboWide}")
+        string(REGEX REPLACE
+                "\n([ \t]+)static[ \t]+([A-Za-z_]+[ \t]+[A-Za-z_]+;)"
+                "\n\\1static _Thread_local \\2" _comboWide "${_comboWide}")
         file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/combo-shim/combo.c
                 "${_comboWide}")
         configure_file(${COMBO_ROOT}/combo.h
@@ -471,7 +478,8 @@ add_dependencies(run_bk2nc4 bk2nc4 extract_bk_txt)
 # hard 0-1 knapsack instances (the .csv carry the published optimum z, read by
 # the test in -C mode exactly like the Pisinger ones); data/fetch-txt-large
 # the large uncorrelated / subset-sum Pisinger classes. These are the only
-# dependency of the test fixtures (see tests/BinaryKnapsackBlock/batch-jooken).
+# dependency of the test fixtures (see
+# tests/BinaryKnapsackBlock/batches/batch-jooken).
 add_custom_target(fetch_jooken_data
         COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/data/fetch-jooken
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/data
