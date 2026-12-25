@@ -818,9 +818,10 @@ void DPBinaryKnapsackSolver::load( void ) {
   throw( std::invalid_argument(
    "DPBinaryKnapsackSolver::load: Block must be a BinaryKnapsackBlock" ) );
 
- // (try to) lock the BinaryKnapsackBlock
- bool owned = BKB->is_owned_by( f_id );
- if( ( ! owned ) && ( ! BKB->read_lock() ) )
+ // (try to) lock the BinaryKnapsackBlock, which is unlocked also if a
+ // weight is refused below
+ BlockLock lck( BKB , f_id , true );
+ if( ! lck )
   throw( std::runtime_error(
     "DPBinaryKnapsackSolver::load: unable to lock the Block" ) );
    
@@ -870,8 +871,7 @@ void DPBinaryKnapsackSolver::load( void ) {
 
   }
 
- if( ! owned )
-  BKB->read_unlock();
+ lck.unlock();
 
  // end load Binary Knapsack instance - - - - - - - - - - - - - - - - - - - - 
  

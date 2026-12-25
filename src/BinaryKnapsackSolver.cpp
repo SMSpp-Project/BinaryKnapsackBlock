@@ -760,9 +760,10 @@ void BinaryKnapsackSolver::load( void )
   throw( std::invalid_argument( "BinaryKnapsackSolver::load: Block must be "
                                 "a BinaryKnapsackBlock" ) );
 
- // (try to) lock the BinaryKnapsackBlock
- bool owned = BKB->is_owned_by( f_id );
- if( ( ! owned ) && ( ! BKB->read_lock() ) )
+ // (try to) lock the BinaryKnapsackBlock, which is unlocked also if
+ // copying its data throws
+ BlockLock lck( BKB , f_id , true );
+ if( ! lck )
   throw( std::runtime_error( "BinaryKnapsackSolver::load: unable to lock "
                              "the Block" ) );
 
@@ -780,8 +781,7 @@ void BinaryKnapsackSolver::load( void )
  v_I.assign( I.begin() , I.end() );
  v_fxd.assign( FXD.begin() , FXD.end() );
 
- if( ! owned )
-  BKB->read_unlock();
+ lck.unlock();
 
  }  // end( BinaryKnapsackSolver::load )
 
