@@ -208,6 +208,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `COMBOBinaryKnapsackSolver` runs in several threads at once, as those of
+  the components of a Block solved by a parallel Solver do: the point to
+  which `src/COMBOGuard.c` makes the `exit()` of COMBO jump back was one
+  for the whole program, so that an internal error of COMBO in one thread
+  jumped onto the stack of another, and the variables of `combo.c` outside
+  its functions and static in them were shared as well; now the first is
+  `_Thread_local`, and the copy of `combo.c` that CMake and the makefile
+  write declares the others so; the unit test solves its instances with
+  every exact Solver in 4 threads at once
+
 - the core enumeration of `CoreDPBinaryKnapsackSolver` with integer
   profits floors the value to beat at a multiple of their gcd before asking
   an improving solution to beat it by the gcd: a floor that was not on that

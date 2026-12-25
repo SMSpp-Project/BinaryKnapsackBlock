@@ -6,7 +6,7 @@
  * 0-1 knapsack. COMBO is a C source file (combo.c) that ends a run with
  * exit() on an internal error: it is compiled alone in COMBOGuard.c, which
  * turns that exit() into an error code, and is reached only through the
- * function declared here.
+ * function declared here, which may be called by several threads at once.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
