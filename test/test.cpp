@@ -859,10 +859,11 @@ void test_reoptimization( void )
 
 /// what each BinaryKnapsackBlockMod says it changes [see
 /// Modification::changes()], against what the change does to the model,
-/// written down here: a weight is a coefficient of the knapsack Constraint,
-/// in either direction, the capacity its side, the profits and the sense
-/// the Objective, fixing an item shrinks the feasible region and unfixing
-/// it enlarges it, and the integrality is that of the Variable
+/// written down here: a weight is a coefficient of the knapsack Constraint
+/// and the capacity its side, the profits and the sense the Objective, each
+/// in the direction of the change when all the values move the same way;
+/// fixing an item shrinks the feasible region and unfixing it enlarges it,
+/// and the integrality is that of the Variable
 
 void test_changes( void )
 {
@@ -904,14 +905,38 @@ void test_changes( void )
 	 std::to_string( c ) );
   };
 
+ // a weight up, a capacity down: the region only shrinks; a weight
+ // down, a capacity up: it only grows; weights both ways: either
+ const auto W = M::eModPhys | M::eModCnsCoef;
+ const auto C = M::eModPhys | M::eModCnsSide;
+ const auto P = M::eModPhys | M::eModObj;
  one( [ & ]() { b->chg_weight( 7 , 1 ); } , BM::eChgWeight ,
-      M::eModPhys | M::eModCnsCoef | M::eRegnShrink | M::eRegnGrow ,
-      "a weight" );
+      W | M::eRegnShrink , "a weight up" );
+ one( [ & ]() { b->chg_weight( 4 , 1 ); } , BM::eChgWeight ,
+      W | M::eRegnGrow , "a weight down" );
+ one( [ & ]() {
+       dVec w = { 6 , 5 };
+       b->chg_weights( w , Block::Range( 0 , 2 ) ); } , BM::eChgWeight ,
+      W | M::eRegnShrink , "weights up" );
+ one( [ & ]() {
+       dVec w = { 4 , 7 };
+       b->chg_weights( w , Block::Subset( { 1 , 2 } ) , true ); } ,
+      BM::eChgWeight , W | M::eRegnShrink | M::eRegnGrow ,
+      "weights both ways" );
  one( [ & ]() { b->chg_capacity( 10 ); } , BM::eChgCapacity ,
-      M::eModPhys | M::eModCnsSide | M::eRegnShrink | M::eRegnGrow ,
-      "the capacity" );
+      C | M::eRegnGrow , "the capacity up" );
+ one( [ & ]() { b->chg_capacity( 8 ); } , BM::eChgCapacity ,
+      C | M::eRegnShrink , "the capacity down" );
+ // a profit up (down) makes the objective only increase (decrease),
+ // whatever the sense
  one( [ & ]() { b->chg_profit( 3 , 0 ); } , BM::eChgProfit ,
-      M::eModPhys | M::eModObj | M::eObjUp | M::eObjDown , "a profit" );
+      P | M::eObjDown , "a profit down" );
+ one( [ & ]() { b->chg_profit( 8 , 0 ); } , BM::eChgProfit ,
+      P | M::eObjUp , "a profit up" );
+ one( [ & ]() {
+       dVec p = { 9 , 5 };
+       b->chg_profits( p , Block::Subset( { 0 , 1 } ) , false ); } ,
+      BM::eChgProfit , P | M::eObjUp | M::eObjDown , "profits both ways" );
  one( [ & ]() { b->set_objective_sense( false ); } , BM::eChgSense ,
       M::eModPhys | M::eModObj | M::eObjUp | M::eObjDown , "the sense" );
  one( [ & ]() { b->fix_x( true , 2 ); } , BM::eFixX ,

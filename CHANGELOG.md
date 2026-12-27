@@ -74,6 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- a `BinaryKnapsackBlockMod` of a change of the weights, of the capacity or
+  of the profits says which way the change goes when all the values move
+  the same way (`BinaryKnapsackBlockMod::changes_of( int , bool , bool )`),
+  the variables being binary: weights up or the capacity down only shrink
+  the feasible region, weights down or the capacity up only enlarge it, and
+  profits up (down) only increase (decrease) the objective, whatever the
+  sense; values that move both ways say both, as before. `test` checks each
+  case
+
 - the active lock on the queue of the `Modification` is taken by the
   `FlagLock` of SMS++, which does the same, rather than by a private copy of
   it (`ModLock`)

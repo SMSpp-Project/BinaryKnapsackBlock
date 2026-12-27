@@ -31,6 +31,8 @@
 
 #include "BinaryKnapsackBlock.h"
 
+#include <numeric>
+
 /*--------------------------------------------------------------------------*/
 /*------------------------- NAMESPACE AND USING ----------------------------*/
 /*--------------------------------------------------------------------------*/
@@ -85,6 +87,39 @@ static void copyidx( std::vector< T > & vec , c_Subset & nms , It cpy )
 static LinearFunction * LF( Function * f )
 {
  return( static_cast< LinearFunction * >( f ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+// what a Modification of the given type changes when the values of vec at
+// the indices of nms become those from nw on: which way they go is known
+// [see BinaryKnapsackBlockMod::changes_of()]
+
+template< class It , class Idx >
+static Modification::ModConcern moved( int type ,
+                                       const std::vector< double > & vec ,
+                                       const Idx & nms , It nw )
+{
+ bool up = false;
+ bool down = false;
+ for( auto nm : nms ) {
+  const double v = *(nw++);
+  up |= v > vec[ nm ];
+  down |= v < vec[ nm ];
+  }
+ return( BinaryKnapsackBlockMod::changes_of( type , up , down ) );
+ }
+
+/*--------------------------------------------------------------------------*/
+// the same for the indices of a Range
+
+template< class It >
+static Modification::ModConcern moved( int type ,
+                                       const std::vector< double > & vec ,
+                                       Block::Range rng , It nw )
+{
+ std::vector< Index > nms( rng.second - rng.first );
+ std::iota( nms.begin() , nms.end() , rng.first );
+ return( moved( type , vec , nms , nw ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -1112,6 +1147,11 @@ void BinaryKnapsackBlock::chg_weight( double NWeight , Index item ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way it goes, read before it changes
+ const auto chg = BinaryKnapsackBlockMod::changes_of(
+                   BinaryKnapsackBlockMod::eChgWeight , NWeight > v_W[ item ] ,
+                   NWeight < v_W[ item ] );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasCns ) ) {
   LF( f_cnst.get_function() )->modify_coefficient( item , NWeight ,
@@ -1123,11 +1163,10 @@ void BinaryKnapsackBlock::chg_weight( double NWeight , Index item ,
    v_W[ item ] = NWeight; 
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgWeight ) ) )
+ if( issue_pmod( issueMod , chg ) )
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockRngdMod >(
                            this , BinaryKnapsackBlockMod::eChgWeight ,
-                           std::make_pair( item , item + 1 ) ), 
+                           std::make_pair( item , item + 1 ) , chg ) ,
                            Observer::par2chnl( issueMod ) );
 
  }  // end( BinaryKnapsackBlock::chg_weight )
@@ -1157,6 +1196,10 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way they go, read before they change
+ const auto chg = moved( BinaryKnapsackBlockMod::eChgWeight , v_W , rng ,
+                         NWeight_it );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasCns ) ) {
   // physical representation
@@ -1175,10 +1218,9 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight ,
         v_W.begin() + rng.first );
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgWeight ) ) )
+ if( issue_pmod( issueMod , chg ) )
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockRngdMod >(
-        this , BinaryKnapsackBlockMod::eChgWeight , rng ) ,
+        this , BinaryKnapsackBlockMod::eChgWeight , rng , chg ) ,
          Observer::par2chnl( issueMod ) );
 
  }  // end( BinaryKnapsackBlock::chg_weights( Range ) )
@@ -1206,6 +1248,10 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way they go, read before they change
+ const auto chg = moved( BinaryKnapsackBlockMod::eChgWeight , v_W , nms ,
+                         NWeight_it );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasCns ) ) {
   // physical representation
@@ -1223,13 +1269,12 @@ void BinaryKnapsackBlock::chg_weights( MF_dbl_sp NWeight,
    copyidx( v_W , nms , NWeight_it );
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgWeight ) ) ) {
+ if( issue_pmod( issueMod , chg ) ) {
   if( ! ordered )
    std::sort( nms.begin() , nms.end() );
 
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockSbstMod >(
-       this , BinaryKnapsackBlockMod::eChgWeight , std::move( nms ) ) ,
+       this , BinaryKnapsackBlockMod::eChgWeight , std::move( nms ) , chg ) ,
          Observer::par2chnl( issueMod ) );
   }
  }  // end( BinaryKnapsackBlock::chg_weights( Subset ) )
@@ -1250,6 +1295,11 @@ void BinaryKnapsackBlock::chg_profit( double NProfit , Index item ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way it goes, read before it changes
+ const auto chg = BinaryKnapsackBlockMod::changes_of(
+                   BinaryKnapsackBlockMod::eChgProfit , NProfit > v_P[ item ] ,
+                   NProfit < v_P[ item ] );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
   // physical representation
@@ -1264,11 +1314,10 @@ void BinaryKnapsackBlock::chg_profit( double NProfit , Index item ,
    v_P[ item ] = NProfit;
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgProfit ) ) )
+ if( issue_pmod( issueMod , chg ) )
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockRngdMod >(
                            this , BinaryKnapsackBlockMod::eChgProfit ,
-                           std::make_pair( item , item + 1 ) ), 
+                           std::make_pair( item , item + 1 ) , chg ) ,
                            Observer::par2chnl( issueMod ) );
 
  }  // end( BinaryKnapsackBlock::chg_profit )
@@ -1297,6 +1346,10 @@ void BinaryKnapsackBlock::chg_profits( MF_dbl_sp NProfit , Range rng ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way they go, read before they change
+ const auto chg = moved( BinaryKnapsackBlockMod::eChgProfit , v_P , rng ,
+                         NProfit_it );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
   
@@ -1315,10 +1368,9 @@ void BinaryKnapsackBlock::chg_profits( MF_dbl_sp NProfit , Range rng ,
         v_P.begin() + rng.first );
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgProfit ) ) )
+ if( issue_pmod( issueMod , chg ) )
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockRngdMod >(
-          this , BinaryKnapsackBlockMod::eChgProfit , rng ) ,
+          this , BinaryKnapsackBlockMod::eChgProfit , rng , chg ) ,
          Observer::par2chnl( issueMod ) );
 
  }  // end( BinaryKnapsackBlock::chg_profits( Range ) )
@@ -1346,6 +1398,10 @@ void BinaryKnapsackBlock::chg_profits( MF_dbl_sp NProfit ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way they go, read before they change
+ const auto chg = moved( BinaryKnapsackBlockMod::eChgProfit , v_P , nms ,
+                         NProfit_it );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasObj ) ) {
   // physical representation
@@ -1362,13 +1418,12 @@ void BinaryKnapsackBlock::chg_profits( MF_dbl_sp NProfit ,
    copyidx( v_P , nms , NProfit_it );
 
  // issue physical Modification 
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgProfit ) ) ) {
+ if( issue_pmod( issueMod , chg ) ) {
   if( ! ordered )
    std::sort( nms.begin() , nms.end() );
 
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockSbstMod >(
-        this , BinaryKnapsackBlockMod::eChgProfit , std::move( nms ) ) ,
+        this , BinaryKnapsackBlockMod::eChgProfit , std::move( nms ) , chg ) ,
          Observer::par2chnl( issueMod ) );
   }
  }  // end( BinaryKnapsackBlock::chg_profits( Subset ) )
@@ -1537,6 +1592,11 @@ void BinaryKnapsackBlock::chg_capacity( double NC , ModParam issueMod ,
  f_cond_lower = -Inf< double >();
  f_cond_upper = +Inf< double >();
 
+ // which way it goes, read before it changes
+ const auto chg = BinaryKnapsackBlockMod::changes_of(
+                   BinaryKnapsackBlockMod::eChgCapacity , NC > f_C ,
+                   NC < f_C );
+
  // change both physical and abstract representation (if it exists)
  if( not_dry_run( issueAMod ) && ( AR & HasCns ) ) {
   f_C = NC; 
@@ -1547,10 +1607,9 @@ void BinaryKnapsackBlock::chg_capacity( double NC , ModParam issueMod ,
    f_C = NC;
 
  // issue physical Modification
- if( issue_pmod( issueMod , BinaryKnapsackBlockMod::changes_of(
-                 BinaryKnapsackBlockMod::eChgCapacity ) ) )
+ if( issue_pmod( issueMod , chg ) )
   Block::add_Modification( std::make_shared< BinaryKnapsackBlockMod >( this ,
-                           BinaryKnapsackBlockMod::eChgCapacity ) , 
+                           BinaryKnapsackBlockMod::eChgCapacity , chg ) ,
                            Observer::par2chnl( issueMod ) );
 
  }  // end( BinaryKnapsackBlock::chg_capacity )

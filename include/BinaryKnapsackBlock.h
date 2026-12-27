@@ -1213,13 +1213,44 @@ class BinaryKnapsackBlockMod : public Modification {
    }
   }
 
+ /// what a Modification of the given type changes, knowing which way
+ /** As changes_of( int ), when it is known whether some of the values have
+  * gone up (\p up) and whether some have gone down (\p down). The
+  * variables are binary, hence nonnegative: a weight that goes up can only
+  * make the region shrink, one that goes down only make it grow, a capacity
+  * that goes up only make it grow and one that goes down only make it
+  * shrink, and a profit that goes up (down) can only make the objective
+  * increase (decrease), whatever the sense. Both, or neither, give the
+  * effects of changes_of( int ). */
+
+ static ModConcern changes_of( int type , bool up , bool down ) {
+  const ModConcern c = changes_of( type );
+  if( up == down )
+   return( c );
+  switch( type ) {
+   case( eChgWeight ):
+    return( ( c & ~eEffAny ) | ( up ? eRegnShrink : eRegnGrow ) );
+   case( eChgCapacity ):
+    return( ( c & ~eEffAny ) | ( up ? eRegnGrow : eRegnShrink ) );
+   case( eChgProfit ):
+    return( ( c & ~eEffAny ) | ( up ? eObjUp : eObjDown ) );
+   default:
+    return( c );
+   }
+  }
+
 /*---------------------- CONSTRUCTOR & DESTRUCTOR --------------------------*/
 
- /// constructor: takes the BinaryKnapsackBlock and the type
+ /// constructor: takes the BinaryKnapsackBlock, the type and, if given,
+ /// what it changes [see changes_of()]
 
  BinaryKnapsackBlockMod( BinaryKnapsackBlock * const fblock , int type )
   : Modification( changes_of( type ) ) , f_Block( fblock ) , f_type( type )
   {}
+
+ BinaryKnapsackBlockMod( BinaryKnapsackBlock * const fblock , int type ,
+                         ModConcern c )
+  : Modification( c ) , f_Block( fblock ) , f_type( type ) {}
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
@@ -1285,11 +1316,16 @@ class BinaryKnapsackBlockRngdMod : public BinaryKnapsackBlockMod
 
 /*---------------------- CONSTRUCTOR & DESTRUCTOR --------------------------*/
 
- /// constructor: takes the BinaryKnapsackBlock, the type, and the range
+ /// constructor: takes the BinaryKnapsackBlock, the type, the range and,
+ /// if given, what it changes [see BinaryKnapsackBlockMod::changes_of()]
 
  BinaryKnapsackBlockRngdMod( BinaryKnapsackBlock * const fblock , 
            int type , Block::Range rng )
   : BinaryKnapsackBlockMod( fblock , type ) , f_rng( rng ) {}
+
+ BinaryKnapsackBlockRngdMod( BinaryKnapsackBlock * const fblock ,
+                             int type , Block::Range rng , ModConcern c )
+  : BinaryKnapsackBlockMod( fblock , type , c ) , f_rng( rng ) {}
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
@@ -1340,11 +1376,19 @@ class BinaryKnapsackBlockSbstMod : public BinaryKnapsackBlockMod {
  ///< constructor: takes the BinaryKnapsackBlock, the type, and the subset
  /**< Constructor: takes the BinaryKnapsackBlock, the type, and the subset. 
   * As the && tells, nms is "consumed" by the constructor and its resources
-  * become property of the BinaryKnapsackBlockSbstMod object. */
+  * become property of the BinaryKnapsackBlockSbstMod object. The second
+  * form also takes what it changes [see BinaryKnapsackBlockMod::changes_of()].
+  */
 
  BinaryKnapsackBlockSbstMod( BinaryKnapsackBlock * const fblock , 
            int type , Block::Subset && nms )
   : BinaryKnapsackBlockMod( fblock , type ) , f_nms( std::move( nms ) ) {}
+
+ BinaryKnapsackBlockSbstMod( BinaryKnapsackBlock * const fblock ,
+                             int type , Block::Subset && nms ,
+                             ModConcern c )
+  : BinaryKnapsackBlockMod( fblock , type , c ) ,
+    f_nms( std::move( nms ) ) {}
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
