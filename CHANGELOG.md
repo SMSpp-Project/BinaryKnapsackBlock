@@ -222,6 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_record.ps1` stops when `choco install` fails,
+  in place of going on without the package
+
 - `DPBinaryKnapsackSolver::compute()`, `CoreDPBinaryKnapsackSolver::compute()`
   and `GreedyRelaxationBinaryKnapsackSolver::compute()` `read_lock()` the
   `BinaryKnapsackBlock` by a `BlockLock` while the pending `Modification`
