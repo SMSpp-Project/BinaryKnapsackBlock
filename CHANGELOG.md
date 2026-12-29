@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- the helpers of the toolchains of `tools/install_*.sh` (`.ps1`) read the
+  columns `license` and `users` of `packages.tsv`, the same as in the
+  installers of the other modules and in `INSTALL.sh` (`INSTALL.ps1`)
+
 - a `BinaryKnapsackBlockMod` of a change of the weights, of the capacity or
   of the profits says which way the change goes when all the values move
   the same way (`BinaryKnapsackBlockMod::changes_of( int , bool , bool )`),
