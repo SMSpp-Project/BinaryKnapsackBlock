@@ -123,11 +123,18 @@ $(BKBkSDR)/obj/RECORDBinaryKnapsackSolver.o: \
 	$(CC) -c $(BKBkSDR)/src/RECORDBinaryKnapsackSolver.cpp -o $@ \
 	$(BKBkINC) $(SMS++INC) $(SW)
 
-# the copy of COMBO with its products widened to 128-bit integers, compiled
-# as C alone in COMBOGuard.c
+# the copy of COMBO with its products widened to 128-bit integers and its
+# variables outside the functions (at the start of a line) and static in
+# them _Thread_local, compiled as C alone in COMBOGuard.c
+BKBkSP := [[:space:]]+
+BKBkVAR := [A-Za-z_]+$(BKBkSP)[A-Za-z_]+;
+
 $(BKBkSDR)/obj/combo-shim/combo.c: $(BKBkCOMBO)
 	mkdir -p $(BKBkSDR)/obj/combo-shim
-	sed 's/typedef[[:space:]]*double[[:space:]]*prod;/typedef __int128 prod;/' \
+	sed -E \
+	-e 's/typedef[[:space:]]*double[[:space:]]*prod;/typedef __int128 prod;/' \
+	-e 's/^($(BKBkVAR))/_Thread_local \1/' \
+	-e 's/^($(BKBkSP)static)$(BKBkSP)($(BKBkVAR))/\1 _Thread_local \2/' \
 	$< > $@
 	cp $(dir $(BKBkCOMBO))combo.h $(BKBkSDR)/obj/combo-shim/
 

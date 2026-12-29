@@ -10,7 +10,12 @@
  * or memory exhausted, inconsistent data): here exit() jumps back to
  * combo_guarded(), which reports the error to the caller, and the message
  * COMBO prints before it is suppressed. The memory COMBO holds at that
- * point is not freed.
+ * point is not freed. The point of return of exit(), as the variables of
+ * combo.c outside its functions (counters, and the item that sursort()
+ * points to past the last one), which the copy declares _Thread_local
+ * (see CMakeLists.txt), is one per thread: COMBO runs in several threads
+ * at once, each on its own data, as the COMBOBinaryKnapsackSolver of the
+ * components of a Block solved by a parallel Solver do.
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -23,7 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static jmp_buf combo_guard_env;
+static _Thread_local jmp_buf combo_guard_env;
 
 static void combo_guard_exit( int code )
 {

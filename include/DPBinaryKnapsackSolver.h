@@ -115,7 +115,8 @@ public:
 
  DPBinaryKnapsackSolver()
      : Solver() , f_N( 0 ) , f_C( 0 ) , f_sense( true ) , besth( 0 ) ,
-       obj( -Inf< double >() ) , start_item( 0 ) , reopt( 0 ) , step( 1 ) ,
+       obj( -Inf< double >() ) , start_item( 0 ) , f_iC( 0 ) ,
+       reopt( 0 ) , step( 1 ) ,
        f_bound_prune( 0 ) , f_tainted( false ) , f_expanded( 0 ) ,
        f_dominated( 0 ) , f_bounded( 0 ) { }
 
@@ -306,6 +307,13 @@ public:
 /*--------------------------------------------------------------------------*/
 /*--------------------------------------------------------------------------*/
 
+ /// solve the 0-1 knapsack encoded in the BinaryKnapsackBlock
+ /** The BinaryKnapsackBlock is read_lock()-ed while the pending
+  * Modification are applied to the copy of the instance, unless the
+  * identity of the Solver owns it already [see Block::is_owned_by()], and
+  * given back before the dynamic programming: kBlockLocked is returned if
+  * it cannot be. */
+
  int compute( bool changedvars = true ) override;
 
 /** @} ---------------------------------------------------------------------*/
@@ -348,6 +356,13 @@ public:
   override;
 
 /*--------------------------------------------------------------------------*/
+ /// the Solution comes from the data of the Solver, not from the Variable
+
+ [[nodiscard]] bool is_get_Solution_physical( void ) const override {
+  return( true );
+  }
+
+/*--------------------------------------------------------------------------*/
 /// return the value of the (current) solution
 /** Return the value of the current solution.
  * Since the implemented DP algorithm always solves the maximization problem,
@@ -369,7 +384,7 @@ public:
 
 /*--------------------------------------------------------------------------*/
 /// set the "double" parameters of DPBinaryKnapsackSolver
-/* set the "double" parameters of DPBinaryKnapsackSolver.
+/** Set the "double" parameters of DPBinaryKnapsackSolver.
  * 
  * The only parameter currently present is:
  * 
@@ -409,6 +424,16 @@ public:
  *                      step = floor( N / 2^k )
  *                   such that at each multiple i of step the corresponding 
  *                   labels are stored in lab[ i ]               
+ *
+ *                 The next compute() restarts from the largest stored index
+ *                 not above the first item whose data changed, which gives
+ *                 the same result as a solve from scratch provided the
+ *                 residual capacity (the capacity minus the weights of the
+ *                 items fixed, or preprocessed, to 1) does not grow, since
+ *                 the stored labels only hold the weights up to it. If it
+ *                 grows, for whatever reason (a larger capacity, a lighter
+ *                 item fixed or preprocessed to 1, an item no longer
+ *                 fixed), the next compute() restarts from the first item.
  *                                                                         */
 
  void set_par( idx_type par , double value ) override;
@@ -425,6 +450,17 @@ public:
   if( par == dblReopt )
    return( reopt );
 
+  return( Solver::get_dbl_par( par ) );
+  }
+
+ using Solver::get_dbl_par;  // keep the by-name get_dbl_par() visible
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ double get_dflt_dbl_par( const idx_type par ) const override {
+  if( par == dblReopt )
+   return( 0 );
+
   return( Solver::get_dflt_dbl_par( par ) );
   }
 
@@ -435,6 +471,16 @@ public:
    return( dblReopt );
 
   return( Solver::dbl_par_str2idx( name ) );
+  }
+
+/*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
+
+ const std::string & dbl_par_idx2str( const idx_type idx ) const override {
+  static const std::string name = "dblReopt";
+  if( idx == dblReopt )
+   return( name );
+
+  return( Solver::dbl_par_idx2str( idx ) );
   }
 
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
@@ -486,6 +532,8 @@ public:
   return( Solver::get_int_par( par ) );
   }
 
+ using Solver::get_int_par;  // keep the by-name get_int_par() visible
+
 /*- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -*/
 
  int get_dflt_int_par( const idx_type par ) const override {
@@ -521,8 +569,10 @@ public:
  *  @{ */
 
 /** DPBinaryKnapsackSolver::add_Modification() is defined to properly react
- * to NBModification, i.e. the Binary Knapsack instance must be reloaded and
- * the list of modification must be cleared. */
+ * to NBModification, i.e. the list of modification is cleared and the
+ * Binary Knapsack instance is reloaded at the next compute(), not here: the
+ * Block is not read while the Modification is being issued, when whoever
+ * has changed it may still own its lock. */
  
  virtual void add_Modification( sp_Mod &mod ) override;
 
@@ -624,6 +674,11 @@ protected:
                                             /// the table is ( N + 1 ) x C,
                                             /// which dominates the memory
  Index start_item;                          ///< index of the starting item
+
+ /// an NBModification has come, and the instance is to be reloaded by the
+ /// next compute(); guarded by f_mod_lock
+ bool f_reload = false;
+ Index f_iC;                 ///< the residual capacity of the stored labels
 
 /* preprocessing- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 

@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <optional>
 #include <ostream>
 
 /*--------------------------------------------------------------------------*/
@@ -49,6 +50,8 @@
 /*--------------------------------------------------------------------------*/
 
 using namespace SMSpp_di_unipi_it;
+
+/*--------------------------------------------------------------------------*/
 
 using idx_type = ThinComputeInterface::idx_type;
 
@@ -77,6 +80,7 @@ void DPBinaryKnapsackSolver::set_Block( Block * block ) {
 
  Solver::set_Block( block );  // attach to the new Block
 
+ f_reload = false;            // the reload is done right here
  load();                      // load Binary Knapsack instance
  }
 
@@ -87,10 +91,22 @@ void DPBinaryKnapsackSolver::set_Block( Block * block ) {
 
 int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  
- lock();                     // lock the mutex
+ // the mutex is given back however this ends
+ std::unique_lock< Solver > self( *this );
+
+ // the BinaryKnapsackBlock is read_lock()-ed while the pending Modification
+ // re-read it, unless the identity of this Solver owns it already, and given
+ // back before the solve, which only works on the copy of the instance
+ std::optional< BlockLock > lck;
+ if( f_Block ) {
+  lck.emplace( f_Block , f_id , true );
+  if( ! *lck )
+   return( kBlockLocked );
+  }
 
  // Process modifications and compute the first item to process (start_item)
  process_outstanding_Modification();
+ lck.reset();
 
  // a solve with intBoundPrune stores no column of the full table, hence
  // the next one cannot restart from one
@@ -99,8 +115,7 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
 
  // check start_item
  if( start_item == Inf< int >() ) {   // INF means everything altready done
-  unlock();                           // unlock the mutex and
-  return( kOK );                      // return
+  return( kOK );
   }
  
  // apply preprocessing and compute residual capacity C and residual profit P
@@ -109,7 +124,6 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  // check if the problem is empty (iff residual capacity < 0)
  if( C < 0 ) {
   obj = -Inf< double >();
-  unlock();
   return( kInfeasible );
   }
 
@@ -131,6 +145,7 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
   dynamic_programming( std::floor( C ) );
 
  f_tainted = ( f_bound_prune != 0 );
+ f_iC = std::floor( C );
 
  greedy_algorithm( C );                     // solve the continuous knapsack
 
@@ -147,8 +162,6 @@ int DPBinaryKnapsackSolver::compute( bool changedvars ) {
  // End - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
  start_item = Inf< int >(); // to avoid solving again the same instance
-
- unlock();                  // unlock the mutex
 
  return( kOK );
 
@@ -227,6 +240,13 @@ std::tuple< double , double > DPBinaryKnapsackSolver::preprocessing() {
 
   // new integer residual capacity
   Index iC = std::floor( C );
+
+  // the stored labels hold the weights up to the residual capacity of the
+  // solve that computed them: a larger one asks for all the items again,
+  // whatever made it grow (a larger capacity, a lighter item fixed or
+  // preprocessed to 1, an item no longer fixed)
+  if( iC > f_iC )
+   start_item = 0;
 
   // resize lab[ start_item ] according to the new iC
   if( iC + 1 < lab[ start_item ].size() )
@@ -737,19 +757,17 @@ void DPBinaryKnapsackSolver::add_Modification( sp_Mod & mod ) {
  if( f_no_Mod )
   return;
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ FlagLock lck( f_mod_lock );  // also if push_back() throws
 
- // if NBModification, reload BinaryKnapsack instance and clear modifications
- if( const auto tmod = std::dynamic_pointer_cast< NBModification >( mod ) ) {
-  load();                   
+ // if NBModification, clear the modifications and have the instance
+ // reloaded by the next compute(): the Block is not read here, where the
+ // spin is held and whoever has changed the Block may still be owning it
+ if( std::dynamic_pointer_cast< NBModification >( mod ) ) {
   v_mod.clear();
+  f_reload = true;
   }
  else
   v_mod.push_back( mod );
-
- // release lock
- f_mod_lock.clear( std::memory_order_release );  
 
  }  // end( DPBinaryKnapsackSolver::add_Modification )
 
@@ -778,9 +796,10 @@ void DPBinaryKnapsackSolver::load( void ) {
   throw( std::invalid_argument(
    "DPBinaryKnapsackSolver::load: Block must be a BinaryKnapsackBlock" ) );
 
- // (try to) lock the BinaryKnapsackBlock
- bool owned = BKB->is_owned_by( f_id );
- if( ( ! owned ) && ( ! BKB->read_lock() ) )
+ // (try to) lock the BinaryKnapsackBlock, which is unlocked also if a
+ // weight is refused below
+ BlockLock lck( BKB , f_id , true );
+ if( ! lck )
   throw( std::runtime_error(
     "DPBinaryKnapsackSolver::load: unable to lock the Block" ) );
    
@@ -830,8 +849,7 @@ void DPBinaryKnapsackSolver::load( void ) {
 
   }
 
- if( ! owned )
-  BKB->read_unlock();
+ lck.unlock();
 
  // end load Binary Knapsack instance - - - - - - - - - - - - - - - - - - - - 
  
@@ -863,15 +881,39 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
 
  Lst_sp_Mod v_mod_tmp;              // temporary list of modifications
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ bool reload;
+ {
+  FlagLock lck( f_mod_lock );  // also if push_back() throws
 
- for( auto mod : v_mod )
-  v_mod_tmp.push_back( mod );       // copy v_mod in v_mod_tmp
+  for( auto mod : v_mod )
+   v_mod_tmp.push_back( mod );       // copy v_mod in v_mod_tmp
 
- v_mod.clear();
+  v_mod.clear();
 
- f_mod_lock.clear( std::memory_order_release );  // release lock
+  reload = f_reload;
+  f_reload = false;
+  }
+
+ // reload the instance after an NBModification - - - - - - - - - - - - - - -
+ // load() reads the current value of everything and restarts from the
+ // first item, hence the Modification queued after the NBModification have
+ // nothing to add (start_item is then computed as for any other change); if
+ // it throws, the reload is still to be done at the next call
+
+ if( reload ) {
+  try {
+   load();
+   }
+  catch( ... ) {
+   {
+    FlagLock lck( f_mod_lock );
+    f_reload = true;
+    }
+   throw;
+   }
+
+  v_mod_tmp.clear();
+  }
 
  // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -968,9 +1010,8 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
      break;
 
     // change Weights- - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    // update modified weights checking the integrality property. 
-    // check also if a new weight increases the residual capacity making
-    // reoptimization not exploitable 
+    // update modified weights checking the integrality property; a weight
+    // that makes the residual capacity grow is caught by preprocessing()
     case( BinaryKnapsackBlockMod::eChgWeight ):
      for( Index i = tmod->rng().first ; i < tmod->rng().second ; i++ ) {  
       double nw = std::round( BKB->get_Weight( i ) );     // new weight
@@ -979,9 +1020,6 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
        throw( std::invalid_argument(
         "DPBinaryKnapsackSolver::process_outstanding_Modification: weights "
         "must be integers" ) );
-
-      if( nw < v_W[ i ] )                  // it is not possible 
-       start_item = 0;                     // to re-optimize
 
       v_W[ i ] = nw;                       // update weight
       }
@@ -1040,9 +1078,8 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
      break;
 
     // change Weights- - - - - - - - - - - - - - - - - - - - - - - - - - - - 
-    // update modified weights checking the integrality property. 
-    // check also if a new weight increases the residual capacity making
-    // reoptimization not exploitable 
+    // update modified weights checking the integrality property; a weight
+    // that makes the residual capacity grow is caught by preprocessing()
     case( BinaryKnapsackBlockMod::eChgWeight ):
      for( auto i : tmod->nms() ) {
       double nw = std::round( BKB->get_Weight( i ) );     // new weight
@@ -1051,9 +1088,6 @@ void DPBinaryKnapsackSolver::process_outstanding_Modification( void ) {
        throw( std::invalid_argument(
         "DPBinaryKnapsackSolver::process_outstanding_Modification: weights "
         "must be integers" ) );
-
-      if( ( nw < 0 ) && ( nw < v_W[ i ] ) )  // it is not possible 
-       start_item = 0;                       // to re-optimize
 
       v_W[ i ] = nw;                         // update weight
       }

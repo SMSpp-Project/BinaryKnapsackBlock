@@ -26,7 +26,9 @@ split to two different projects):
     aggregation reductions, primal heuristics), orders of magnitude faster
     than the full-table DP, which can reuse the previous solution after a
     change of the data, as the incumbent or, when the change provably cannot
-    affect its optimality, as the answer;
+    affect its optimality, as the answer, and which can report up to
+    `intMaxSol` solutions, stop at the cutoffs (`intUseCutOff`) and within
+    a given error (`dblDomEps`, `dblDomAcc`, `intEpsDomination`);
 
   - `RECORDBinaryKnapsackSolver` and `COMBOBinaryKnapsackSolver`, which hand
     the integer core to the external RECORD and COMBO solvers, with the same
@@ -64,10 +66,13 @@ SMS++ lists. What follows is about building it yourself.
   `combo.c` and `combo.h` are given as `-DCOMBO_ROOT=<dir>` (they are
   distributed by their authors for academic or non-commercial use only);
   without them the corresponding Solvers are not built.
-  `tools/install_record.sh` checks out the sources of RECORD under
-  `$HOME/record` or the `--prefix` given, on Linux and macOS (on Windows
-  RECORD is not used, since MSVC has neither its POSIX clocks nor its
-  128-bit integers); the installation scripts of the umbrella call it.
+  `tools/install_record.sh` checks out the sources of RECORD, at a fixed
+  commit (or the one of `--version`), under `$HOME/record` or the `--prefix`
+  given, on Linux, macOS and, since SMS++ 0.9.0, in a shell of MSYS2, whose
+  GCC and Clang have them (with MSVC RECORD is not used, since MSVC has
+  neither its POSIX clocks nor its 128-bit integers); the installation
+  scripts of the umbrella call it, with `--toolchain`, which it accepts as
+  every installer of a module does.
 
 ### Build and install with CMake
 

@@ -4,9 +4,12 @@
 /** @file
  * Header file for the *concrete* class RECORDBinaryKnapsackSolver, an exact
  * Solver for the Binary Knapsack encoded by a BinaryKnapsackBlock that hands
- * the integer core of the instance to RECORD
- * (gitlab.com/renanfernandofranco/record), an external dynamic programming
- * solver for the 0-1 and bounded knapsack problems.
+ * the integer core of the instance to RECORD [R. F. F. da Silva,
+ * T. A. de Queiroz, R. C. S. Schouery, "Solving hard instances from
+ * knapsack and bounded knapsack problems: a new state-of-the-art solver",
+ * arXiv:2604.05232, 2026] (gitlab.com/renanfernandofranco/record), an
+ * external dynamic programming solver for the 0-1 and bounded knapsack
+ * problems.
  *
  * Everything but the solve of the integer core is that of
  * CoreDPBinaryKnapsackSolver, from which the class derives: the mirror of

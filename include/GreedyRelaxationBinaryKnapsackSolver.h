@@ -81,9 +81,10 @@ namespace SMSpp_di_unipi_it
  * intIncremental:
  *
  * - 0 (the default): each compute() normalizes the instance (unless only the
- *   fixings have changed) and fills the whole knapsack again, as described
- *   in BinaryKnapsackSolver; when an incumbent is known and local fixings
- *   are allowed [see GlobalInformation::str_Incumbent and
+ *   fixings have changed) and resumes the greedy fill from the first item
+ *   that has entered or left the relaxation since the last call, as
+ *   described in BinaryKnapsackSolver; when an incumbent is known and local
+ *   fixings are allowed [see GlobalInformation::str_Incumbent and
  *   GlobalInformation::str_LocalFixingAllowed], branch() also pegs, by
  *   reduced cost, the items that cannot improve on it [see branch()];
  *
@@ -147,12 +148,14 @@ public:
  *  @{ */
 
  using BinaryKnapsackSolver::set_par;  // keep the other set_par() visible
+ using BinaryKnapsackSolver::get_int_par;
 
  /// set the int parameters specific of GreedyRelaxationBinaryKnapsackSolver
  /** Set the int parameters specific of GreedyRelaxationBinaryKnapsackSolver:
   *
-  * - intIncremental [0]: 0 = each compute() solves the relaxation from
-  *   scratch, 1 = the greedy fill is kept across the (un)fixing Changes
+  * - intIncremental [0]: 0 = each compute() solves the relaxation again,
+  *   resuming the fill from the first item that has entered or left it,
+  *   1 = the greedy fill is kept across the (un)fixing Changes
   *   applied to the Solver [see the general notes of the class]. Changing
   *   it makes the next compute() start from scratch. */
 
@@ -215,6 +218,9 @@ public:
  * BinaryKnapsackBlock @{ */
 
  /// solve the continuous relaxation of the BinaryKnapsackBlock
+ /** The BinaryKnapsackBlock is read_lock()-ed for the whole call, unless
+  * the identity of the Solver owns it already [see Block::is_owned_by()]:
+  * kBlockLocked is returned if it cannot be. */
 
  int compute( bool changedvars = true ) override;
 

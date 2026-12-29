@@ -33,7 +33,13 @@
  * representation, the netCDF round
  * trip, the abstract representation itself, the feasibility check with its
  * tolerances and a relaxed constraint, the R3 copy, the conditional bounds
- * of the Block and the branching of the relaxation Solver.
+ * of the Block, the restart of DPBinaryKnapsackSolver when the residual
+ * capacity grows, the branching of the relaxation Solver, the exact Solver
+ * running at once in several threads, each on a Block of its own, and the
+ * lock of the Block in compute() of the Solver of the module (waiting for a
+ * lock of another thread, kBlockLocked under one of another owner of the
+ * same thread, going on under the lent identity of the Solver, the mutex of
+ * the Solver given back by an exception).
  *
  * \author Donato Meoli \n
  *         Dipartimento di Informatica \n
@@ -45,15 +51,19 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <latch>
 #include <map>
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "BinaryKnapsackBlock.h"
@@ -483,6 +493,104 @@ void test_random( void )
   }
  }
 
+/// a new instance loaded while the Block is lock()-ed in this thread
+/** The NBModification reaches the Solver while the Block is owned by whoever
+ * has loaded it: they must not read the Block there, which would fail the
+ * read_lock() and throw, but at their next compute(). */
+
+void test_load_locked( void )
+{
+ std::mt19937 rg( 23 );
+ auto b = build( random_inst( rg , 8 , 1 , 20 , 1 , 30 , 0 , 0 , true ) );
+ auto slv = attach( b );
+ solve_all( b , slv , "before the locked load" );
+
+ for( int k = 0 ; k < 3 ; ++k ) {
+  const Inst in = random_inst( rg , 6 + k , -10 , 20 , -15 , 30 , 0 , 0.3 ,
+                               k % 2 );
+  const int owner = 0;
+  check( b->lock( & owner ) , "the Block cannot be locked" );
+  try {
+   b->load( in.n() , in.C , in.W , in.P , in.I , in.fxd );
+   b->set_objective_sense( in.max );
+   }
+  catch( std::exception & e ) {
+   check( false , std::string( "load() of a locked Block throws " ) +
+          e.what() );
+   }
+  b->unlock( & owner );
+  solve_all( b , slv , "after the locked load " + std::to_string( k ) );
+  }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
+/// the lock of the Block in compute() of the Solver of the module
+
+void test_compute_locked( void )
+{
+ std::mt19937 rg( 29 );
+ auto b = build( random_inst( rg , 8 , 1 , 20 , 1 , 30 , 0 , 0 , true ) );
+ for( auto & sv : attach( b ) ) {
+  Solver * s = sv.s;
+  if( ! ( dynamic_cast< DPBinaryKnapsackSolver * >( s ) ||
+          dynamic_cast< CoreDPBinaryKnapsackSolver * >( s ) ||
+          dynamic_cast< GreedyRelaxationBinaryKnapsackSolver * >( s ) ) )
+   continue;  // the external ones are not looked at here
+  const int other = 0;
+
+  // a lock of another thread: compute() waits until it is given back
+  {
+   std::latch held( 1 );
+   std::latch release( 1 );
+   std::atomic< bool > done = false;
+   bool locked = false;
+   int st = Solver::kUnEval;
+   std::thread holder( [ & ]() {
+    locked = b->lock( & other );
+    held.count_down();
+    release.wait();
+    if( locked )
+     b->unlock( & other );
+    } );
+   held.wait();
+   std::thread solver( [ & ]() {
+    st = s->compute();
+    done = true;
+    } );
+   std::this_thread::sleep_for( std::chrono::milliseconds( 100 ) );
+   const bool waited = ! done;
+   release.count_down();
+   holder.join();
+   solver.join();
+   check( locked && waited && ( st == Solver::kOK ) ,
+          sv.name + " waits for the lock of another thread" );
+   }
+
+  // a lock of another owner in this thread
+  check( b->lock( & other ) , "the Block locked by another owner" );
+  check( s->compute() == Solver::kBlockLocked ,
+         sv.name + " gives kBlockLocked under another owner" );
+  b->unlock( & other );
+
+  // a lock of the identity of the Solver, as lent to it
+  check( b->lock( s->id() ) , "the Block locked by the identity" );
+  check( ( s->compute() == Solver::kOK ) && b->is_owned_by( s->id() ) ,
+         sv.name + " goes on under its identity" );
+  b->unlock( s->id() );
+
+  // the Block is free after compute()
+  const bool free = b->lock( & other );
+  check( free , sv.name + " gives the Block back" );
+  if( free )
+   b->unlock( & other );
+  }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
+
 /// capacity 0: only what weighs nothing or less fits
 
 void test_capacity_zero( void )
@@ -751,10 +859,11 @@ void test_reoptimization( void )
 
 /// what each BinaryKnapsackBlockMod says it changes [see
 /// Modification::changes()], against what the change does to the model,
-/// written down here: a weight is a coefficient of the knapsack Constraint,
-/// in either direction, the capacity its side, the profits and the sense
-/// the Objective, fixing an item shrinks the feasible region and unfixing
-/// it enlarges it, and the integrality is that of the Variable
+/// written down here: a weight is a coefficient of the knapsack Constraint
+/// and the capacity its side, the profits and the sense the Objective, each
+/// in the direction of the change when all the values move the same way;
+/// fixing an item shrinks the feasible region and unfixing it enlarges it,
+/// and the integrality is that of the Variable
 
 void test_changes( void )
 {
@@ -773,17 +882,18 @@ void test_changes( void )
  // saying that it changes c
  const auto one = [ & ]( const std::function< void( void ) > & call , int t ,
 			 M::ModConcern c , const std::string & what ) {
-  fs->lock_Modification_list();
-  fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  {
+   auto lck = fs->scoped_lock_Modification_list();
+   fs->get_Modification_list().clear();
+   }
   call();
   std::vector< std::shared_ptr< BM > > got;
-  fs->lock_Modification_list();
+  auto lck = fs->scoped_lock_Modification_list();
   for( auto & mod : fs->get_Modification_list() )
    if( auto bm = std::dynamic_pointer_cast< BM >( mod ) )
     got.push_back( bm );
   fs->get_Modification_list().clear();
-  fs->unlock_Modification_list();
+  lck.unlock();
   if( ! check( got.size() == 1 , what + ": " + std::to_string( got.size() )
 	       + " BinaryKnapsackBlockMod instead of 1" ) )
    return;
@@ -795,14 +905,38 @@ void test_changes( void )
 	 std::to_string( c ) );
   };
 
+ // a weight up, a capacity down: the region only shrinks; a weight
+ // down, a capacity up: it only grows; weights both ways: either
+ const auto W = M::eModPhys | M::eModCnsCoef;
+ const auto C = M::eModPhys | M::eModCnsSide;
+ const auto P = M::eModPhys | M::eModObj;
  one( [ & ]() { b->chg_weight( 7 , 1 ); } , BM::eChgWeight ,
-      M::eModPhys | M::eModCnsCoef | M::eRegnShrink | M::eRegnGrow ,
-      "a weight" );
+      W | M::eRegnShrink , "a weight up" );
+ one( [ & ]() { b->chg_weight( 4 , 1 ); } , BM::eChgWeight ,
+      W | M::eRegnGrow , "a weight down" );
+ one( [ & ]() {
+       dVec w = { 6 , 5 };
+       b->chg_weights( w , Block::Range( 0 , 2 ) ); } , BM::eChgWeight ,
+      W | M::eRegnShrink , "weights up" );
+ one( [ & ]() {
+       dVec w = { 4 , 7 };
+       b->chg_weights( w , Block::Subset( { 1 , 2 } ) , true ); } ,
+      BM::eChgWeight , W | M::eRegnShrink | M::eRegnGrow ,
+      "weights both ways" );
  one( [ & ]() { b->chg_capacity( 10 ); } , BM::eChgCapacity ,
-      M::eModPhys | M::eModCnsSide | M::eRegnShrink | M::eRegnGrow ,
-      "the capacity" );
+      C | M::eRegnGrow , "the capacity up" );
+ one( [ & ]() { b->chg_capacity( 8 ); } , BM::eChgCapacity ,
+      C | M::eRegnShrink , "the capacity down" );
+ // a profit up (down) makes the objective only increase (decrease),
+ // whatever the sense
  one( [ & ]() { b->chg_profit( 3 , 0 ); } , BM::eChgProfit ,
-      M::eModPhys | M::eModObj | M::eObjUp | M::eObjDown , "a profit" );
+      P | M::eObjDown , "a profit down" );
+ one( [ & ]() { b->chg_profit( 8 , 0 ); } , BM::eChgProfit ,
+      P | M::eObjUp , "a profit up" );
+ one( [ & ]() {
+       dVec p = { 9 , 5 };
+       b->chg_profits( p , Block::Subset( { 0 , 1 } ) , false ); } ,
+      BM::eChgProfit , P | M::eObjUp | M::eObjDown , "profits both ways" );
  one( [ & ]() { b->set_objective_sense( false ); } , BM::eChgSense ,
       M::eModPhys | M::eModObj | M::eObjUp | M::eObjDown , "the sense" );
  one( [ & ]() { b->fix_x( true , 2 ); } , BM::eFixX ,
@@ -867,7 +1001,7 @@ void test_concern( void )
  // call, an NBModification (which reaches anyone) counted in neither
  const auto got = []( ReadsSolver * r ) {
   std::array< std::size_t , 2 > n{ 0 , 0 };
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   for( auto & mod : r->get_Modification_list() )
    if( std::dynamic_pointer_cast< BM >( mod ) )
     ++n[ 0 ];
@@ -875,7 +1009,6 @@ void test_concern( void )
     if( ! std::dynamic_pointer_cast< NBModification >( mod ) )
      ++n[ 1 ];
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  using A = std::array< std::size_t , 2 >;
@@ -997,6 +1130,17 @@ void test_abstract_modifications( void )
  check( b->get_objective_sense() == Objective::eMin , "the Block does not "
         "follow the sense of the Objective" );
  solve_all( b , slv , "abstract, the sense" );
+
+ // a Variable taken out of the objective has no item its coefficient is
+ // translated into, and is refused rather than leaving the profit there
+ bool refused = false;
+ try {
+  lfo->remove_variable( 3 );
+  }
+ catch( const std::invalid_argument & ) {
+  refused = true;
+  }
+ check( refused , "a Variable taken out of the objective is not refused" );
 
  b->unregister_Solvers( true );
  delete b;
@@ -1220,10 +1364,9 @@ void test_change_netcdf( void )
  auto r = new ReadsSolver( Modification::eModPhys );
  b->register_Solver( r );
  const auto issued = [ & ]( void ) {
-  r->lock_Modification_list();
+  auto lck = r->scoped_lock_Modification_list();
   const auto n = r->get_Modification_list().size();
   r->get_Modification_list().clear();
-  r->unlock_Modification_list();
   return( n );
   };
  issued();
@@ -1304,7 +1447,8 @@ void test_R3_copy( void )
  delete b;
  }
 
-/// the DP Solver want integer weights, the relaxation ones do not
+/// the DP Solver want integer weights, the relaxation ones do not, and the
+/// refusal leaves the Solver unlocked
 
 void test_fractional_weights( void )
 {
@@ -1324,6 +1468,15 @@ void test_fractional_weights( void )
    }
   catch( std::invalid_argument & ) { thrown = true; }
   check( thrown , cls + " takes weights that are not integer" );
+  // and the refusal gives the mutex of the Solver back
+  bool free = false;
+  std::thread t( [ & ]() {
+   free = s->try_lock();
+   if( free )
+    s->unlock();
+   } );
+  t.join();
+  check( free , cls + " is not left locked by the refusal" );
   b->unregister_Solver( s , true );
   }
  delete b;
@@ -1390,6 +1543,67 @@ void solve_levels( const std::vector< CoreDPBinaryKnapsackSolver * > & v ,
  }
 
 /// what each kind of change lets the core DP reuse of the previous solve
+
+/// the restart of DPBinaryKnapsackSolver when the residual capacity grows,
+/// and its parameter dblReopt read by name
+
+void test_dp_restart( void )
+{
+ // the item 2, fixed to 1, leaves capacity 3: the item 0 is preprocessed as
+ // too heavy, and the labels up to the item 2 only hold the weights up to 3
+ Inst in;
+ in.C = 10;
+ in.W = { 8 , 2 , 7 };
+ in.P = { 10 , 1 , 0 };
+ in.I.assign( 3 , true );
+ in.fxd = { 0 , 0 , 2 };
+ auto b = build( in );
+ auto slv = attach( b );
+ solve_all( b , slv , "before the lighter fixed item" );
+
+ // the item 2 gets lighter by a Subset: the capacity grows to 10 and the
+ // item 0 fits again, which a restart from the item 2 would miss
+ std::vector< double > w = { 0 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "a fixed item lighter by a Subset" );
+
+ // the same by a Range, after making it heavy again
+ w = { 7 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Range( 2 , 3 ) );
+ solve_all( b , slv , "a fixed item heavier by a Range" );
+ w = { 1 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Range( 2 , 3 ) );
+ solve_all( b , slv , "a fixed item lighter by a Range" );
+
+ // an item preprocessed to 1 (nonpositive weight, nonnegative profit) that
+ // gets lighter by a Subset
+ b->unfix_x( 2 );
+ w = { -1 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "an item preprocessed to 1" );
+ w = { -3 };
+ b->chg_weights( Block::MF_dbl_sp( w ) , Block::Subset{ 2 } );
+ solve_all( b , slv , "an item preprocessed to 1 lighter by a Subset" );
+
+ // dblReopt by name, its name and its default, and the Solution that does
+ // not go through the Variable
+ for( auto & s : slv )
+  if( auto dp = dynamic_cast< DPBinaryKnapsackSolver * >( s.s ) ) {
+   const auto r = dp->get_dbl_par( "dblReopt" );
+   check( ( r >= 0 ) && ( r <= 1 ) , s.name + ": dblReopt by name is " +
+	  str( r ) );
+   const auto idx = DPBinaryKnapsackSolver::dblReopt;
+   check( dp->dbl_par_idx2str( idx ) == "dblReopt" , s.name +
+	  ": dblReopt has no name" );
+   check( dp->get_dflt_dbl_par( idx ) == 0 , s.name +
+	  ": the default of dblReopt is not 0" );
+   check( dp->is_get_Solution_physical() , s.name +
+	  ": get_Solution() is said to go through the Variable" );
+   }
+
+ b->unregister_Solvers( true );
+ delete b;
+ }
 
 void test_reopt_outcome( void )
 {
@@ -1585,6 +1799,80 @@ void test_branch( void )
   }
  }
 
+/// the exact Solver run at once in several threads, each on its own Block
+/** As the components of a Block solved by a parallel Solver are: whatever
+ * state a Solver keeps outside of its object (that of the external code it
+ * calls, as COMBO) has to be one per thread. Each thread solves every
+ * instance, starting from a different one, with every exact Solver; the
+ * optima are found before by enumeration, in this thread. */
+
+void test_concurrent( void )
+{
+ std::mt19937 rg( 29 );
+ std::vector< Inst > inst;
+ std::vector< double > opt;
+ for( int k = 0 ; k < 60 ; ++k ) {
+  inst.push_back( random_inst( rg , 6 + k % 9 , 1 , 40 , 1 , 60 , 0 , 0 ,
+                               k % 2 ) );
+  opt.push_back( optimum( inst.back() ) );
+  }
+
+ // the Blocks, with their Solver attached here: only compute() is called
+ // in the threads
+ const int nt = 4;
+ std::vector< BinaryKnapsackBlock * > blk( nt );
+ for( auto & b : blk ) {
+  b = new BinaryKnapsackBlock();
+  bsc( "BSPar-exact.txt" )->apply( b );
+  for( std::string x : { "RECORD" , "COMBO" } )
+   if( Solver::has_Solver( x + "BinaryKnapsackSolver" ) )
+    bsc( "BSPar-" + x + ".txt" )->apply( b );
+  }
+
+ std::vector< std::vector< std::string > > bad( nt );
+ std::vector< std::thread > th;
+ for( int t = 0 ; t < nt ; ++t )
+  th.emplace_back( [ & , t ]() {
+   auto b = blk[ t ];
+   const auto slv = registered( b );
+   for( int r = 0 ; r < 3 ; ++r )
+    for( std::size_t h = 0 ; h < inst.size() ; ++h ) {
+     const auto k = ( h + 15 * t ) % inst.size();
+     const Inst & in = inst[ k ];
+     b->load( in.n() , in.C , in.W , in.P , in.I , in.fxd );
+     b->set_objective_sense( in.max );
+     for( auto & sl : slv ) {
+      const std::string who = "thread " + std::to_string( t ) +
+       ", instance " + std::to_string( k ) + ", " + sl.name;
+      try {
+       const int status = sl.s->compute( false );
+       if( status != Solver::kOK )
+        bad[ t ].push_back( who + ": status " + std::to_string( status ) );
+       else
+        if( ! close( sl.s->get_var_value() , opt[ k ] ) )
+         bad[ t ].push_back( who + ": value " +
+                             str( sl.s->get_var_value() ) + ", not " +
+                             str( opt[ k ] ) );
+       }
+      catch( std::exception & e ) {
+       bad[ t ].push_back( who + ": compute() throws " + e.what() );
+       }
+      }
+     }
+   } );
+ for( auto & x : th )
+  x.join();
+
+ for( auto b : blk ) {
+  b->unregister_Solvers( true );
+  delete b;
+  }
+
+ for( auto & v : bad )
+  for( auto & w : v )
+   check( false , w );
+ }
+
 }  // namespace
 
 /*--------------------------------------------------------------------------*/
@@ -1596,6 +1884,8 @@ int main( void )
  const std::vector< std::pair< std::string , std::function< void() > > >
   cases = {
   { "random instances" , test_random } ,
+  { "a new instance in a locked Block" , test_load_locked } ,
+  { "compute() and the lock of the Block" , test_compute_locked } ,
   { "capacity 0" , test_capacity_zero } ,
   { "every item above the capacity" , test_all_too_heavy } ,
   { "every item fitting" , test_all_fit } ,
@@ -1616,7 +1906,9 @@ int main( void )
   { "fractional weights" , test_fractional_weights } ,
   { "rounding of the bounds" , test_rounding } ,
   { "reuse of the previous solve" , test_reopt_outcome } ,
-  { "branching" , test_branch } };
+  { "restart when the capacity grows" , test_dp_restart } ,
+  { "branching" , test_branch } ,
+  { "Solver in several threads" , test_concurrent } };
 
  for( auto & [ name , f ] : cases ) {
   const int before = failures;

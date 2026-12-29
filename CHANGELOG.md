@@ -28,14 +28,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_fixing_penalties()`, by one forward and one backward pass of the
   dynamic programming recursion
 
+- `BinaryKnapsackSolver` reads `intMaxSol` and keeps a pool of solutions,
+  which `new_var_solution()` moves through: `get_var_solution()`,
+  `get_Solution()`, `get_var_value()` and the bound on the side of the
+  solutions then give the current one; the solutions of the last pool that
+  are still feasible after the changes of the data are priced again and
+  offered to the next one. `CoreDPBinaryKnapsackSolver` fills it, in the
+  pure 0-1 case, with the packings that the solve meets (each incumbent
+  replaced, the solution of the small core of `intLazyCore`, the previous
+  solution repaired): the first is optimal, the others feasible, distinct
+  and by non-increasing value, and the run is the same as with
+  `intMaxSol` 1, the default
+
+- `CoreDPBinaryKnapsackSolver` has the parameters `intUseCutOff` (default
+  0): bit 0 floors the incumbent at the cutoff on the side of the bounds
+  and returns `kCutOff` when no solution beats it, bit 1 stops the
+  enumeration when the incumbent reaches the cutoff on the side of the
+  solutions; `COMBOBinaryKnapsackSolver` and `RECORDBinaryKnapsackSolver`
+  apply bit 0. And `dblDomEps`, `dblDomAcc` (default 0) and
+  `intEpsDomination` (default 0), with the names and the meaning of the
+  dynamic programs of `UCBlock`: an error that the solve may make, spent
+  widening the cuts of the enumeration (0) or half of it in an
+  eps-dominance of the merge (1); `get_ub()` - `get_lb()` reports the
+  error actually made, i.e., how much the bounds cut only by the widening,
+  and the states removed only by the eps-dominance, could give more. With
+  all of them at their default the run is the one before, by an
+  enumeration compiled without them
+
 - `tools/install_record.sh`, which checks out the sources of RECORD (its
-  `source/` directory) under `$HOME/record` by default, or brings the
-  checkout up to date, in place of the code of `INSTALL.sh` of the
-  umbrella, which calls it, with the contract of the installers of the
-  modules of SMS++ (`--prefix`, `--version`, `--jobs`, `--system`,
-  `--env-file`, exit 3 out of Linux and macOS);
-  `tools/install_record.ps1` exits with 3, since on Windows RECORD is not
-  used
+  `source/` directory), at the commit that the release tarball of SMS++
+  carries (`--version` another one, RECORD having no release), under
+  `$HOME/record` by default, or moves the checkout to that commit, in place
+  of the code of `INSTALL.sh` of the umbrella, which calls it, with the
+  contract of the installers of the modules of SMS++ (`--prefix`,
+  `--version`, `--jobs`, `--system`, `--env-file`, exit 3 out of Linux and
+  macOS); `tools/install_record.ps1` exits with 3, since on Windows RECORD
+  is not used
 
 - `DPBinaryKnapsackSolver` has the parameter `intBoundPrune` (default 0, the
   full table as before): with 1 a state of the table is not expanded when
@@ -64,6 +92,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the changed items, or the excess of the capacity of an empty node
 
 ### Changed
+
+- a `BinaryKnapsackBlockMod` of a change of the weights, of the capacity or
+  of the profits says which way the change goes when all the values move
+  the same way (`BinaryKnapsackBlockMod::changes_of( int , bool , bool )`),
+  the variables being binary: weights up or the capacity down only shrink
+  the feasible region, weights down or the capacity up only enlarge it, and
+  profits up (down) only increase (decrease) the objective, whatever the
+  sense; values that move both ways say both, as before. `test` checks each
+  case
+
+- the active lock on the queue of the `Modification` is taken by the
+  `FlagLock` of SMS++, which does the same, rather than by a private copy of
+  it (`ModLock`)
+
+- `tools/install_record.sh` checks out RECORD in a shell of MSYS2 too (the
+  toolchains `ucrt64` and `clang64` of the umbrella), whose compilers have
+  the POSIX clocks and the 128-bit integers that RECORD uses, in place of
+  exiting with 3
+
+- `tools/install_record.sh` and `.ps1` take `--toolchain` (`-Toolchain`),
+  the toolchain of `toolchains.tsv` of the umbrella, as every installer of
+  a module does, and refuse one of another system; `.ps1` refuses an
+  argument that is none of its parameters, which it took by position
+
+- `tools/install_record.sh` takes RECORD at the commit of its record of
+  `deps.tsv` of the umbrella, in place of the commit written in it
+
+- the Doxygen of `CoreDPBinaryKnapsackSolver` says what the Solver computes,
+  with the formulas of the enumeration around the break item, of the bound
+  U2, of the surrogate relaxation with a cardinality constraint and of the
+  reduction of Dembo and Hammer, and with the full references of MINKNAP,
+  COMBO, RECORD, U2, Dembo-Hammer and Balas-Zemel, it expands the names of the
+  heuristics, and it gives the Lagrangian bound of `intReopt` 3 and says
+  that the certificates of `intReopt` are our construction, and that of
+  `RECORDBinaryKnapsackSolver` gives the paper of RECORD
+
+- the Doxygen of `BinaryKnapsackBlock::static_initialization()` lists the
+  methods that it registers in the methods factory, `chg_weights()`,
+  `chg_profits()` and `chg_capacity()`, instead of those of `MCFBlock`
+
+- the Doxygen of `GreedyRelaxationBinaryKnapsackSolver` says that, with
+  `intIncremental` 0, `compute()` resumes the greedy fill from the first item
+  that has entered or left the relaxation, instead of filling the whole
+  knapsack again
 
 - `DPBinaryKnapsackSolver` keeps its predecessors, a table of N + 1 rows of
   up to C + 1 entries that is most of its memory, as bits rather than as
@@ -169,6 +241,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tools/install_record.ps1` stops when `choco install` fails,
+  in place of going on without the package
+
+- `DPBinaryKnapsackSolver::compute()`, `CoreDPBinaryKnapsackSolver::compute()`
+  and `GreedyRelaxationBinaryKnapsackSolver::compute()` `read_lock()` the
+  `BinaryKnapsackBlock` by a `BlockLock` while the pending `Modification`
+  re-read it (`GreedyRelaxationBinaryKnapsackSolver` for the whole call),
+  unless their identity owns it already (as lent to them), and return
+  `kBlockLocked` if it cannot be locked: before, only `load()` locked it;
+  they also hold the mutex of the `Solver` by a `std::unique_lock`, rather
+  than by `lock()` and `unlock()` by hand, which an exception in between
+  skipped (say, the refusal of a weight that is not integer by
+  `CoreDPBinaryKnapsackSolver`), leaving the `Solver` locked
+
+- `COMBOBinaryKnapsackSolver` runs in several threads at once, as those of
+  the components of a Block solved by a parallel Solver do: the point to
+  which `src/COMBOGuard.c` makes the `exit()` of COMBO jump back was one
+  for the whole program, so that an internal error of COMBO in one thread
+  jumped onto the stack of another, and the variables of `combo.c` outside
+  its functions and static in them were shared as well; now the first is
+  `_Thread_local`, and the copy of `combo.c` that CMake and the makefile
+  write declares the others so; the unit test solves its instances with
+  every exact Solver in 4 threads at once
+
+- the core enumeration of `CoreDPBinaryKnapsackSolver` with integer
+  profits floors the value to beat at a multiple of their gcd before asking
+  an improving solution to beat it by the gcd: a floor that was not on that
+  grid, which the fixed core of `intLazyCore` can pass, cut solutions that
+  beat it by less
+
+- the active locks on the queue of the `Modification` of
+  `BinaryKnapsackSolver` and `DPBinaryKnapsackSolver` are taken by a scoped
+  lock, which is given back also when a `push_back()` under it throws
+  (`std::bad_alloc`) in `add_Modification()` of both and in
+  `process_outstanding_Modification()` of the latter, while it was left
+  held and every later call spun forever; `update_instance()` no longer
+  hands the lock over to `drain_Modification()`, which takes it itself
+
+- `BinaryKnapsackSolver` and `DPBinaryKnapsackSolver` reload the
+  `BinaryKnapsackBlock` after an `NBModification` at the next `compute()`
+  instead of in `add_Modification()`, which read-locked the Block with the
+  spin on the queue held: whoever had loaded the Block still owned it, so
+  the read-lock failed, the exception left the spin held and the next
+  `compute()` spun forever; a reload that throws is tried again at the next
+  `compute()`, and `DPBinaryKnapsackSolver::compute()` unlocks its mutex
+  when processing the Modification throws
+
+- `DPBinaryKnapsackSolver` and `BinaryKnapsackSolver` give the read-lock
+  of the `BinaryKnapsackBlock` back also when loading it throws (say, on a
+  weight that is not integer), which left it locked forever (by the
+  `BlockLock` of SMS++)
+
+- `CoreDPBinaryKnapsackSolver` and `GreedyRelaxationBinaryKnapsackSolver`
+  keep in view the `get_int_par()` by name, which the one by index they
+  redefine hid when the class is the static type of the call;
+  `BinaryKnapsackBlock` keeps in view
+  `Block::load( const std::string & , char )`, which its `load()` from
+  memory hid; `BinaryKnapsackSolution::print()` is const, so that it
+  overrides `Solution::print()` and `operator<<` prints the values of the
+  variables instead of the address
+
 - `BinaryKnapsackBlock::static_initialization()` registers the methods only at its first
   call, as `Block::static_initialization()` recommends, the method being
   called again for each derived class that does not redefine it
@@ -202,6 +335,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - the shim of RECORD is included as a system header, so that the warnings of
   RECORD are not shown as those of the module
+
+- `DPBinaryKnapsackSolver` restarts from the first item whenever the
+  residual capacity, i.e., the capacity minus the weights of the items
+  fixed or preprocessed to 1, is larger than the one of the stored labels,
+  so that a restart gives the result of a solve from scratch in every case;
+  a lighter item fixed to 1 given by a `Subset` made the capacity grow and
+  the restart lose the solutions with the items preprocessed before as too
+  heavy, while a lighter item given by a `Range` restarted from the first
+  item even when nothing grew
+
+- `DPBinaryKnapsackSolver` names `dblReopt` in `dbl_par_idx2str()` and gives
+  its default in `get_dflt_dbl_par()`, so that it is written in a
+  `ComputeConfig` read out of the Solver and its default is not an
+  exception, and the `get_dbl_par()` and `get_int_par()` by name are
+  visible on the class
+
+- `DPBinaryKnapsackSolver::is_get_Solution_physical()` returns `true`, as
+  its `get_Solution()` builds the Solution out of the table and does not
+  write into the `BinaryKnapsackBlock`, as `BinaryKnapsackSolver` does
+- a Variable added to or removed from the `LinearFunction` of the
+  Objective or of the Constraint is refused with an exception: both have one
+  term per item in the order of the items, which is how their coefficients
+  are translated into the data, and the removal was ignored, leaving in the
+  data the profit (or the weight) of the item, which its Solver kept using
 
 ## [0.7.0] - 2026-11-16
 

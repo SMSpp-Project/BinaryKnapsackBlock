@@ -51,6 +51,10 @@ void BinaryKnapsackSolver::set_Block( Block * block )
 
  Solver::set_Block( block );  // attach to the new Block
 
+ f_reload = false;            // the reload is done right here
+ f_changed = true;
+ f_pending.store( true , std::memory_order_release );
+
  load();                      // load the raw mirror of the instance
  }
 
@@ -63,19 +67,18 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
  if( f_no_Mod )
   return;
 
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
+ FlagLock lck( f_mod_lock );  // also if push_back() throws
 
- // if NBModification, reload the raw mirror and clear the queue
+ // if NBModification, clear the queue and have the raw mirror reloaded
+ // by the next update_instance(): the Block is not read here, where the
+ // spin is held and whoever has changed the Block may still be owning it
  if( std::dynamic_pointer_cast< NBModification >( mod ) ) {
-  load();
   v_mod.clear();
+  f_reload = true;
   }
  else
   v_mod.push_back( mod );
  f_pending.store( true , std::memory_order_release );
-
- f_mod_lock.clear( std::memory_order_release );  // release lock
 
  }  // end( BinaryKnapsackSolver::add_Modification )
 
@@ -85,17 +88,46 @@ void BinaryKnapsackSolver::add_Modification( sp_Mod & mod )
 
 bool BinaryKnapsackSolver::drain_Modification( void )
 {
- // drain the queue into a temporary list, the lock being held - - - - - - -
+ // drain the queue into a temporary list under the lock - - - - - - - - - -
 
  Lst_sp_Mod v_mod_tmp;
+ bool reload;
+ bool changed;
+ {
+  FlagLock lck( f_mod_lock );
 
- v_mod_tmp.splice( v_mod_tmp.end() , v_mod );
+  if( ( ! f_changed ) && ( ! f_reload ) && v_mod.empty() )
+   return( false );
 
- bool changed = f_changed || ( ! v_mod_tmp.empty() );
- f_changed = false;
- f_pending.store( false , std::memory_order_release );
+  v_mod_tmp.splice( v_mod_tmp.end() , v_mod );
 
- f_mod_lock.clear( std::memory_order_release );  // release lock
+  reload = f_reload;
+  changed = reload || f_changed || ( ! v_mod_tmp.empty() );
+  f_changed = false;
+  f_reload = false;
+  f_pending.store( false , std::memory_order_release );
+  }
+
+ // reload the raw mirror after an NBModification - - - - - - - - - - - - - -
+ // load() reads the current value of everything, hence the Modification
+ // queued after the NBModification have nothing to add; if it throws, the
+ // reload is still to be done at the next call
+
+ if( reload ) {
+  try {
+   load();
+   }
+  catch( ... ) {
+   {
+    FlagLock lck( f_mod_lock );
+    f_reload = true;
+    f_pending.store( true , std::memory_order_release );
+    }
+   throw;
+   }
+
+  return( true );
+  }
 
  // apply the changes to the raw mirror - - - - - - - - - - - - - - - - - - -
  // the mirror is raw (original signs and sense) and each change re-reads the
@@ -178,14 +210,8 @@ bool BinaryKnapsackSolver::drain_Modification( void )
 
 bool BinaryKnapsackSolver::pending_changes( void )
 {
- // try to acquire lock, spin on failure
- while( f_mod_lock.test_and_set( std::memory_order_acquire ) );
-
- const bool pending = f_changed || ( ! v_mod.empty() );
-
- f_mod_lock.clear( std::memory_order_release );  // release lock
-
- return( pending );
+ FlagLock lck( f_mod_lock );
+ return( f_changed || f_reload || ( ! v_mod.empty() ) );
  }
 
 /*--------------------------------------------------------------------------*/
@@ -198,10 +224,15 @@ void BinaryKnapsackSolver::normalize_instance( void )
  c_orig.reserve( f_N );  c_comp.reserve( f_N );
 
  f_x.assign( f_N , 0 );
- f_base = 0;
- f_Cd = f_Cap;
 
- if( f_relax_data ) {
+ // (the members read and summed in the loop are kept in locals, which the
+ // stores into the vectors cannot alias)
+ const bool sense = f_sense;
+ const bool rlx = f_relax_data;
+ double base = 0;
+ double Cd = f_Cap;
+
+ if( rlx ) {
   n_w.resize( f_N );
   n_p.resize( f_N );
   n_comp.resize( f_N );
@@ -217,12 +248,12 @@ void BinaryKnapsackSolver::normalize_instance( void )
  for( Index i = 0 ; i < f_N ; ++i ) {
 
   // normalise the profit to a maximisation problem
-  const double p = f_sense ? v_P[ i ] : - v_P[ i ];
+  const double p = sense ? v_P[ i ] : - v_P[ i ];
   const double w = v_W[ i ];
 
   // per-item normalized data for the cached efficiency order; for items
   // not entering the relaxation (n_in == 0) the values are immaterial
-  if( f_relax_data ) {
+  if( rlx ) {
    const bool cmp = ( w < 0 ) && ( p < 0 );
    n_w[ i ] = cmp ? -w : w;
    n_p[ i ] = cmp ? -p : p;
@@ -239,7 +270,7 @@ void BinaryKnapsackSolver::normalize_instance( void )
    continue;
    }
   if( v_fxd[ i ] == 2 ) {
-   f_x[ i ] = 1; f_base += p; f_Cd -= w;
+   f_x[ i ] = 1; base += p; Cd -= w;
    continue;
    }
 
@@ -247,11 +278,11 @@ void BinaryKnapsackSolver::normalize_instance( void )
   if( ( w >= 0 ) && ( p <= 0 ) )                 // never profitable: drop
    { f_x[ i ] = 0; continue; }
   if( ( w <= 0 ) && ( p >= 0 ) )                 // always taken: enlarges C
-   { f_x[ i ] = 1; f_base += p; f_Cd -= w; continue; }
+   { f_x[ i ] = 1; base += p; Cd -= w; continue; }
 
   if( ( w < 0 ) && ( p < 0 ) ) {                 // complement: tentatively
-   f_base += p; f_Cd -= w;                       //  take it, the core toggle
-   if( f_relax_data )                            //  undoes it ( x = 1 - y )
+   base += p; Cd -= w;                       //  take it, the core toggle
+   if( rlx )                                     //  undoes it ( x = 1 - y )
     n_in[ i ] = 1;
    if( v_I[ i ] )
     { c_w.push_back( -w ); c_p.push_back( -p );
@@ -263,7 +294,7 @@ void BinaryKnapsackSolver::normalize_instance( void )
    }
 
   // genuine free item with positive weight and profit
-  if( f_relax_data )
+  if( rlx )
    n_in[ i ] = 1;
   if( v_I[ i ] )
    { c_w.push_back( w ); c_p.push_back( p );
@@ -272,6 +303,8 @@ void BinaryKnapsackSolver::normalize_instance( void )
    { cc_w.push_back( w ); cc_p.push_back( p );
      cc_orig.push_back( i ); cc_comp.push_back( 0 ); }
   }
+ f_base = base;
+ f_Cd = Cd;
  f_norm_valid = true;
  f_fix_steps = 0;
  f_fr_valid = 0;  // n_in is written anew
@@ -567,6 +600,98 @@ void BinaryKnapsackSolver::fractional_x( void )
  }  // end( BinaryKnapsackSolver::fractional_x )
 
 /*--------------------------------------------------------------------------*/
+
+double BinaryKnapsackSolver::pool_value( const std::vector< double > & x )
+ const
+{
+ if( x.size() != f_N )
+  return( - Inf< double >() );
+
+ double v = 0 , w = 0;
+ for( Index i = 0 ; i < f_N ; ++i ) {
+  const double xi = x[ i ];
+  if( ( xi != 0 ) && ( xi != 1 ) )
+   return( - Inf< double >() );
+  if( v_fxd[ i ] && ( xi != double( v_fxd[ i ] - 1 ) ) )
+   return( - Inf< double >() );
+  if( xi == 1 ) {
+   v += v_P[ i ];
+   w += v_W[ i ];
+   }
+  }
+
+ if( w > f_Cap + 1e-9 * std::max( 1.0 , std::abs( f_Cap ) ) )
+  return( - Inf< double >() );
+ return( f_sense ? v : - v );
+
+ }  // end( BinaryKnapsackSolver::pool_value )
+
+/*--------------------------------------------------------------------------*/
+
+void BinaryKnapsackSolver::pool_restart( void )
+{
+ v_pool_prev.clear();
+ if( f_max_sol > 1 )
+  for( auto & x : v_pool ) {
+   const double v = pool_value( x );
+   if( v > - Inf< double >() )
+    v_pool_prev.emplace_back( v , std::move( x ) );
+   }
+
+ v_pool.clear();
+ v_pool_val.clear();
+ f_pool_cur = 0;
+
+ }  // end( BinaryKnapsackSolver::pool_restart )
+
+/*--------------------------------------------------------------------------*/
+
+double BinaryKnapsackSolver::pool_build(
+          std::vector< std::pair< double , std::vector< double > > > & cand ,
+          double best )
+{
+ v_pool.assign( 1 , f_x );
+ v_pool_val.assign( 1 , best );
+ f_pool_cur = 0;
+
+ // a candidate better than f_x, which only an inexact solve leaves, comes
+ // first: all are then sorted, f_x included
+ const double tol = 1e-9 * std::max( 1.0 , std::abs( best ) );
+ bool better = false;
+ for( const auto & c : cand )
+  if( c.first > best + tol )
+   better = true;
+ if( better ) {
+  cand.emplace_back( best , f_x );
+  v_pool.clear();
+  v_pool_val.clear();
+  }
+
+ std::stable_sort( cand.begin() , cand.end() ,
+                   []( const auto & a , const auto & b ) {
+                    return( a.first > b.first );
+                    } );
+
+ for( auto & c : cand ) {
+  if( v_pool.size() >= std::size_t( f_max_sol ) )
+   break;
+  if( c.first == - Inf< double >() )
+   continue;
+  if( std::find( v_pool.begin() , v_pool.end() , c.second ) != v_pool.end() )
+   continue;
+  v_pool.push_back( std::move( c.second ) );
+  v_pool_val.push_back( c.first );
+  }
+
+ cand.clear();
+ if( ! better )
+  return( best );
+ f_x = v_pool.front();
+ return( v_pool_val.front() );
+
+ }  // end( BinaryKnapsackSolver::pool_build )
+
+/*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE METHODS ------------------------------*/
 /*--------------------------------------------------------------------------*/
 
@@ -584,12 +709,14 @@ void BinaryKnapsackSolver::drop_fixing_queue( void )
 
 void BinaryKnapsackSolver::load( void )
 {
- f_changed = true;
- f_pending.store( true , std::memory_order_release );
  f_ord_valid = false;
  f_norm_valid = false;
  v_fix_queue.clear();
  v_fix_queued.clear();
+ v_pool.clear();               // the solutions are of another instance
+ v_pool_val.clear();
+ v_pool_prev.clear();
+ f_pool_cur = 0;
 
  if( ! f_Block ) {
   f_N = 0;
@@ -606,9 +733,10 @@ void BinaryKnapsackSolver::load( void )
   throw( std::invalid_argument( "BinaryKnapsackSolver::load: Block must be "
                                 "a BinaryKnapsackBlock" ) );
 
- // (try to) lock the BinaryKnapsackBlock
- bool owned = BKB->is_owned_by( f_id );
- if( ( ! owned ) && ( ! BKB->read_lock() ) )
+ // (try to) lock the BinaryKnapsackBlock, which is unlocked also if
+ // copying its data throws
+ BlockLock lck( BKB , f_id , true );
+ if( ! lck )
   throw( std::runtime_error( "BinaryKnapsackSolver::load: unable to lock "
                              "the Block" ) );
 
@@ -626,8 +754,7 @@ void BinaryKnapsackSolver::load( void )
  v_I.assign( I.begin() , I.end() );
  v_fxd.assign( FXD.begin() , FXD.end() );
 
- if( ! owned )
-  BKB->read_unlock();
+ lck.unlock();
 
  }  // end( BinaryKnapsackSolver::load )
 
