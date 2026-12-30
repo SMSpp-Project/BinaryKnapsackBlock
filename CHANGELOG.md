@@ -222,6 +222,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GreedyRelaxationBinaryKnapsackSolver` with `intIncremental` 1 applies in
+  O(1) each the (un)fixings of a tree retained across a `Modification`,
+  whose `Change` carry the state of the fill under the old data: each
+  fixing walked the greedy fill up to the item, only for the fill to be
+  started again from the first item right after, so that the re-solves of
+  `BranchAndXSolver` with `intReoptimize` 1 were many times slower than
+  with `intIncremental` 0; the nodes and the values are the same as before
+
 - `tools/install_record.ps1` stops when `choco install` fails,
   in place of going on without the package
 

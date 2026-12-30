@@ -593,12 +593,12 @@ private:
 
 /*--------------------------------------------------------------------------*/
  /// fix item i to x (0 or 1, in the space of the Block)
- /** Updates the capacity left by the fixed items and, if \p fill, the
-  * profit and residual capacity of the greedy fill and the position from
-  * which compute() resumes, as the fixing requires; with \p fill false
-  * these are left to the caller, who knows them [see inc_apply()]. */
+ /** Updates, in O( 1 ), the capacity left by the fixed items and their
+  * profit; the state of the greedy fill (the position from which compute()
+  * resumes, its residual capacity and its profit) is left to the caller,
+  * which sets it [see inc_apply()]. */
 
- void inc_fix_item( Index i , double x , bool fill = true );
+ void inc_fix_item( Index i , double x );
 
 /*--------------------------------------------------------------------------*/
 /*--------------------------- PRIVATE FIELDS -------------------------------*/

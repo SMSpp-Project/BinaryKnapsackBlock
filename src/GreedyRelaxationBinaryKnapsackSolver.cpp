@@ -638,7 +638,7 @@ inline Change * GreedyRelaxationBinaryKnapsackSolver::inc_step(
 
  f_x_valid = false;
  if( chg->type() == BinaryKnapsackBlockChange::eFixX )
-  inc_fix_item( first , data[ 0 ] , false );
+  inc_fix_item( first , data[ 0 ] );
  else
   inc_unfix_item( first , data[ 0 ] );
  f_ssi = Index( data[ 1 ] );
@@ -705,7 +705,9 @@ Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply_items(
  // re-applying the path to a node), but only if it is of the current data:
  // a state of before a Modification is not, and the fill is then started
  // again from the first item, out of the fixed items alone, as it is after
- // any Change that does not carry a current state
+ // any Change that does not carry a current state; either way the items
+ // are (un)fixed in O( 1 ) each, and the fill is redone once, by the next
+ // compute(), however many Changes come before it
  const bool fixing = ( type == BinaryKnapsackBlockChange::eFixX );
  const bool current =
    ( n + 4 == data.size() ) && ( data.back() == double( f_inc_epoch ) );
@@ -716,7 +718,7 @@ Change * GreedyRelaxationBinaryKnapsackSolver::inc_apply_items(
 
  if( fixing )
   for( Index h = 0 ; h < n ; ++h )
-   inc_fix_item( item( h ) , data[ h ] , ! current );
+   inc_fix_item( item( h ) , data[ h ] );
  else
   for( Index h = 0 ; h < n ; ++h )
    inc_unfix_item( item( h ) , data[ h ] );
@@ -802,7 +804,7 @@ std::vector< Change * > GreedyRelaxationBinaryKnapsackSolver::inc_branch(
 
  // the child that takes the critical item, which does not fit, gives back
  // the items before it, from the last, until the capacity is enough, and
- // resumes from the last one given back [see inc_fix_item()]
+ // resumes from the last one given back
  Index ssi = f_ssi;
  double iC = f_iC - v_iw[ f_ci ];
  double iP = f_iP + v_ip[ f_ci ];
@@ -896,8 +898,7 @@ inline void GreedyRelaxationBinaryKnapsackSolver::inc_unfix_item( Index i ,
 /*--------------------------------------------------------------------------*/
 
 inline void GreedyRelaxationBinaryKnapsackSolver::inc_fix_item( Index i ,
-								double x ,
-								bool fill )
+								double x )
 {
  if( ( x != 0 ) && ( x != 1 ) )
   throw( std::invalid_argument( "GreedyRelaxationBinaryKnapsackSolver::"
@@ -916,42 +917,6 @@ inline void GreedyRelaxationBinaryKnapsackSolver::inc_fix_item( Index i ,
  f_fix_P += value * v_ip[ i ];
  v_skip[ i ] = true;
  f_ci = i;
- if( ! fill )
-  return;
- const Index pos = v_sorted_pos[ i ];
-
- // takes out of the greedy fill the free items from position a to b
- auto take_out = [ & ]( Index a , Index b ) {
-  for( Index j = a ; j <= b ; ++j ) {
-   const Index z = v_sorted[ j ];
-   if( v_skip[ z ] )
-    continue;
-   f_iP -= v_ip[ z ];
-   f_iC += v_iw[ z ];
-   }
-  };
-
- if( ( value == 1 ) && ( f_iC < 0 ) ) {
-  // the fixing to 1 leaves too little capacity: go back to the first item
-  // from which the capacity is enough, and resume the search from there
-  for( int j = int( pos ) ; j >= 0 ; --j ) {
-   const Index z = v_sorted[ j ];
-   if( v_skip[ z ] )
-    continue;
-   f_iP -= v_ip[ z ];
-   f_iC += v_iw[ z ];
-   if( f_iC >= 0 ) {
-    f_ssi = j;
-    break;
-    }
-   }
-  }
- else
-  if( f_ssi > pos )  // the item is before: resume from it
-   f_ssi = pos;
-  else
-   if( ( value == 1 ) || ( f_ssi < pos ) )
-    take_out( f_ssi , pos );
 
  }  // end( GreedyRelaxationBinaryKnapsackSolver::inc_fix_item )
 
